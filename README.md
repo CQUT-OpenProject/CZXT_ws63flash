@@ -64,6 +64,7 @@ ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
 - fwpkg 擦除大小使用镜像的 `burn_size`，按官方规则向上对齐到 4 KiB；`0` 表示不擦除，`0xFFFFFFFF` 表示整片擦除。不再错误地按镜像长度 8 KiB 取整。
 - `--write` 没有 `burn_size` 元数据，因此按镜像长度向上对齐到 4 KiB。
 - 所有 SEBOOT 帧都校验魔数、长度、类型反码和 CRC16/XMODEM；ACK 校验结果并处理超时。
+- H3863 仅有 RST 键时，以 10 ms 间隔持续发送握手，匹配官方 BurnTool 的启动窗口节奏。
 - 每次 `DOWNLOAD` 在擦除完成后等待 ACK，YMODEM 完成后再等待 bootloader 的镜像完成 ACK。
 - YMODEM 在 NAK/超时时重传，写入失败或读取不足会报错，不会无限循环。
 - 所有固件、签名和包文件均使用二进制模式；`--inject` 使用显式小端编解码，而不是直接写入主机内存结构。
@@ -71,7 +72,7 @@ ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
 
 ## 重要限制
 
-本程序已完成静态核对和离线测试，尚未在实际 WS63/H3863 开发板上验证。首次上板请使用可恢复设备，并保留原厂固件与恢复方式。
+已完成 H3863 实板的非破坏性验证（CH340、`COM3`、仅 RST 键）：握手、loaderBoot RAM 上传、YMODEM、921600 late-baud 两阶段切换和复位均已通过。实际 Flash 擦除/写入尚未验证；写入前必须确认板型匹配的已知正常固件，并保留原厂固件与恢复方式。
 
 `ws63sign` 保留了上游反向实现的行为：生成 0x300 字节元数据头、代码长度、SHA-256 哈希和 16 字节对齐填充，但公钥区、证书区和厂商 ECC 签名区保持为零。它不是使用厂商私钥生成完整安全启动签名的工具；`--write-program` 依赖该行为。安全启动/量产镜像应使用官方签名体系。
 

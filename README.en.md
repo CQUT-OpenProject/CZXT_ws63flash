@@ -64,6 +64,7 @@ ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
 - Package erase sizes use each image's `burn_size`, rounded up to 4 KiB exactly like the official `WifiBurnCtrl::HandleImageOthers` rule. `0` means no erase; `0xFFFFFFFF` means whole-chip erase. The incorrect 8 KiB length rounding was removed.
 - Raw `--write` images have no `burn_size`, so their erase length is aligned up to 4 KiB.
 - Every SEBOOT frame validates magic, length, type/complement, and CRC16/XMODEM; ACK results and timeouts are checked.
+- On H3863 boards with only a RST button, handshake frames are streamed every 10 ms to catch the short ROM boot window, matching BurnTool's timer cadence.
 - Each `DOWNLOAD` waits for the post-erase ACK and then for the bootloader's image-complete ACK after YMODEM closes.
 - YMODEM retries on NAK/timeout, reports short reads and write failures, and cannot spin forever.
 - All firmware, package, and signing files use binary mode. `--inject` uses explicit little-endian encoding instead of writing host structs.
@@ -71,7 +72,7 @@ ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
 
 ## Important limitations
 
-This implementation has been checked statically and with offline tests, but has not yet been verified on a physical WS63/H3863 board. Use a recoverable device and keep the stock firmware and recovery method for the first hardware test.
+Non-destructive hardware validation has been completed on an H3863 board (CH340, `COM3`, RST-only): handshake, loaderBoot RAM upload, YMODEM, 921600 late-baud switching, and reset all passed. Actual Flash erase/write has not yet been verified; before writing, use known-good firmware matching the board and keep a recovery method available.
 
 `ws63sign` preserves the upstream reverse implementation's behavior: it writes the 0x300-byte metadata header, code length, SHA-256 hash, and 16-byte zero padding, while leaving the public-key, certificate, and vendor ECC signature areas zero. It is not a complete secure-boot signer with the vendor private key; `--write-program` relies on this behavior. Production secure-boot images must be signed with the official signing chain.
 

@@ -26,6 +26,13 @@ struct ws63_rx_frame {
 		      WS63_FRAME_TRAILER_SIZE];
 };
 
+/* Persistent stream parser state. Keeping partial frames across calls avoids
+ * losing an ACK when a polling interval expires mid-frame. */
+struct ws63_frame_reader {
+	uint8_t buf[WS63_FRAME_MAX_SIZE];
+	size_t have;
+};
+
 static inline size_t ws63_encode_frame(void *out, size_t out_cap, uint8_t type,
 				       const void *payload, size_t payload_len)
 {
@@ -99,6 +106,14 @@ static inline void ws63_print_serial_log(const uint8_t *buf, size_t len,
 	fflush(stdout);
 }
 
+static inline void ws63_frame_reader_init(struct ws63_frame_reader *reader)
+{
+	if (reader) {
+		reader->have = 0;
+		memset(reader->buf, 0, sizeof(reader->buf));
+	}
+}
+
 static inline int ws63_send_cmddef(ws63_port_t *port,
 				   const struct cmddef *cmddef, int verbose)
 {
@@ -126,6 +141,103 @@ static inline int ws63_send_cmddef(ws63_port_t *port,
 	return 0;
 }
 
+/* Extract one complete frame from buffered stream bytes. Returns 1 if a frame
+ * matching expected_type (or any frame when expected_type < 0) was produced,
+ * 0 if more bytes are needed, or a negative error code. */
+static inline int ws63_frame_reader_extract(struct ws63_frame_reader *reader,
+					    int expected_type,
+					    struct ws63_rx_frame *out,
+					    int verbose)
+{
+	static const uint8_t magic[4] = { 0xef, 0xbe, 0xad, 0xde };
+
+	if (!reader || !out)
+		return -EINVAL;
+
+	for (;;) {
+		const uint8_t *found;
+		size_t offset;
+		uint16_t frame_size;
+		int ret;
+
+		if (reader->have < sizeof(magic))
+			return 0;
+		found = (const uint8_t *)ws63_memmem(reader->buf, reader->have,
+						     magic, sizeof(magic));
+		if (!found) {
+			size_t keep = sizeof(magic) - 1u;
+			size_t discard = reader->have - keep;
+			ws63_print_serial_log(reader->buf, discard, verbose);
+			memmove(reader->buf, reader->buf + discard, keep);
+			reader->have = keep;
+			return 0;
+		}
+		offset = (size_t)(found - reader->buf);
+		if (offset != 0) {
+			ws63_print_serial_log(reader->buf, offset, verbose);
+			memmove(reader->buf, reader->buf + offset,
+				reader->have - offset);
+			reader->have -= offset;
+		}
+		if (reader->have < WS63_FRAME_HEADER_SIZE)
+			return 0;
+		frame_size = ws63_load_le16(reader->buf + 4);
+		if (frame_size < WS63_FRAME_HEADER_SIZE +
+				  WS63_FRAME_TRAILER_SIZE ||
+		    frame_size > WS63_FRAME_MAX_SIZE) {
+			memmove(reader->buf, reader->buf + 1, --reader->have);
+			continue;
+		}
+		if (reader->have < frame_size)
+			return 0;
+		ret = ws63_decode_frame(reader->buf, frame_size, out);
+		if (ret == 0) {
+			memmove(reader->buf, reader->buf + frame_size,
+				reader->have - frame_size);
+			reader->have -= frame_size;
+			if (expected_type < 0 || out->type == expected_type)
+				return 1;
+			if (verbose > 1)
+				fprintf(stderr,
+					"Warning: ignored unexpected frame type 0x%02x\n",
+					(unsigned)out->type);
+			continue;
+		}
+		memmove(reader->buf, reader->buf + 1, --reader->have);
+	}
+}
+
+static inline int ws63_wait_frame_reader(ws63_port_t *port,
+					 struct ws63_frame_reader *reader,
+					 int expected_type, uint32_t timeout_ms,
+					 struct ws63_rx_frame *out, int verbose)
+{
+	uint64_t deadline = ws63_deadline_after_ms(ws63_now_ms(), timeout_ms);
+
+	if (!port || !reader || !out)
+		return -EINVAL;
+
+	for (;;) {
+		int ret = ws63_frame_reader_extract(reader, expected_type, out,
+						    verbose);
+		if (ret > 0)
+			return 0;
+		if (ret < 0)
+			return ret;
+		if (ws63_now_ms() >= deadline)
+			return -ETIMEDOUT;
+		if (reader->have == sizeof(reader->buf)) {
+			memmove(reader->buf, reader->buf + 1, --reader->have);
+			continue;
+		}
+		ret = uart_read(port, reader->buf + reader->have, 1);
+		if (ret < 0)
+			return ret;
+		if (ret > 0)
+			reader->have += (size_t)ret;
+	}
+}
+
 /*
  * Read one validated SEBOOT frame. Bytes outside a frame are treated as device
  * log text and ignored (shown only in verbose mode). Bad headers or bad CRC
@@ -135,86 +247,24 @@ static inline int ws63_wait_frame(ws63_port_t *port, int expected_type,
 				  uint32_t timeout_ms,
 				  struct ws63_rx_frame *out, int verbose)
 {
-	static const uint8_t magic[4] = { 0xef, 0xbe, 0xad, 0xde };
-	uint8_t buf[WS63_FRAME_MAX_SIZE];
-	size_t have = 0;
-	uint64_t deadline = ws63_deadline_after_ms(ws63_now_ms(), timeout_ms);
-
-	if (!port || !out)
-		return -EINVAL;
-
-	for (;;) {
-		int ret;
-		uint64_t now;
-
-		for (;;) {
-			const uint8_t *found;
-			size_t offset;
-			uint16_t frame_size;
-
-			if (have < sizeof(magic))
-				break;
-			found = (const uint8_t *)ws63_memmem(buf, have, magic,
-							     sizeof(magic));
-			if (!found) {
-				size_t keep = sizeof(magic) - 1u;
-				size_t discard = have - keep;
-				ws63_print_serial_log(buf, discard, verbose);
-				memmove(buf, buf + discard, keep);
-				have = keep;
-				break;
-			}
-			offset = (size_t)(found - buf);
-			if (offset != 0) {
-				ws63_print_serial_log(buf, offset, verbose);
-				memmove(buf, buf + offset, have - offset);
-				have -= offset;
-			}
-			if (have < WS63_FRAME_HEADER_SIZE)
-				break;
-			frame_size = ws63_load_le16(buf + 4);
-			if (frame_size < WS63_FRAME_HEADER_SIZE +
-					  WS63_FRAME_TRAILER_SIZE ||
-			    frame_size > WS63_FRAME_MAX_SIZE) {
-				memmove(buf, buf + 1, --have);
-				continue;
-			}
-			if (have < frame_size)
-				break;
-			ret = ws63_decode_frame(buf, frame_size, out);
-			if (ret == 0) {
-				memmove(buf, buf + frame_size, have - frame_size);
-				have -= frame_size;
-				if (expected_type < 0 || out->type == expected_type)
-					return 0;
-				if (verbose > 1)
-					fprintf(stderr,
-						"Warning: ignored unexpected frame type 0x%02x\n",
-						(unsigned)out->type);
-				continue;
-			}
-			memmove(buf, buf + 1, --have);
-		}
-
-		now = ws63_now_ms();
-		if (now >= deadline)
-			return -ETIMEDOUT;
-		if (have == sizeof(buf)) {
-			memmove(buf, buf + 1, --have);
-			continue;
-		}
-		ret = uart_read(port, buf + have, 1);
-		if (ret < 0)
-			return ret;
-		if (ret > 0)
-			have += (size_t)ret;
-	}
+	struct ws63_frame_reader reader;
+	ws63_frame_reader_init(&reader);
+	return ws63_wait_frame_reader(port, &reader, expected_type, timeout_ms,
+				      out, verbose);
 }
 
-static inline uint64_t ws63_remaining_ms(uint64_t deadline)
+static inline int ws63_validate_ack_frame(const struct ws63_rx_frame *frame)
 {
-	uint64_t now = ws63_now_ms();
-	return now >= deadline ? 0 : deadline - now;
+	if (!frame || frame->payload_len != 2)
+		return -EPROTO;
+	if (frame->payload[0] == WS63_ACK_FAILURE)
+		return -EIO;
+	if (frame->payload[0] != WS63_ACK_SUCCESS)
+		return -EPROTO;
+	if (frame->payload[1] != WS63_ACK_SUCCESS_DETAIL &&
+	    frame->payload[1] != 0x00u)
+		return -EPROTO;
+	return 0;
 }
 
 /*
@@ -227,20 +277,83 @@ static inline int ws63_wait_ack(ws63_port_t *port, int verbose,
 				uint32_t timeout_ms)
 {
 	struct ws63_rx_frame frame;
-	int ret = ws63_wait_frame(port, WS63_ACK_TYPE, timeout_ms, &frame,
-				  verbose);
+	struct ws63_frame_reader reader;
+	int ret;
+
+	ws63_frame_reader_init(&reader);
+	ret = ws63_wait_frame_reader(port, &reader, WS63_ACK_TYPE, timeout_ms,
+				     &frame, verbose);
 	if (ret < 0)
 		return ret;
-	if (frame.payload_len != 2)
-		return -EPROTO;
-	if (frame.payload[0] == WS63_ACK_FAILURE)
-		return -EIO;
-	if (frame.payload[0] != WS63_ACK_SUCCESS)
-		return -EPROTO;
-	if (frame.payload[1] != WS63_ACK_SUCCESS_DETAIL &&
-	    frame.payload[1] != 0x00u)
-		return -EPROTO;
-	return 0;
+	return ws63_validate_ack_frame(&frame);
+}
+
+/*
+ * Repeatedly transmit a command (normally the boot handshake) at a fixed
+ * interval while continuously reading for an ACK. H3863 boards have only a
+ * reset key, so the host must keep handshake frames arriving during the short
+ * ROM boot window instead of leaving a 500 ms silent gap.
+ */
+static inline int ws63_wait_ack_repeating(ws63_port_t *port,
+					  const struct cmddef *cmddef,
+					  uint32_t interval_ms,
+					  uint32_t timeout_ms, int verbose)
+{
+	struct ws63_frame_reader reader;
+	struct ws63_rx_frame frame;
+	uint8_t tx_buf[WS63_FRAME_MAX_SIZE];
+	size_t tx_len;
+	uint64_t deadline;
+	uint64_t next_send;
+	int logged_tx = 0;
+
+	if (!port || !cmddef || interval_ms == 0)
+		return -EINVAL;
+	tx_len = ws63_encode_frame(tx_buf, sizeof(tx_buf), cmddef->cmd,
+				   cmddef->dat, cmddef->len);
+	if (tx_len == 0)
+		return -EMSGSIZE;
+
+	ws63_frame_reader_init(&reader);
+	deadline = ws63_deadline_after_ms(ws63_now_ms(), timeout_ms);
+	next_send = ws63_now_ms();
+
+	for (;;) {
+		uint64_t now = ws63_now_ms();
+		uint64_t wait_until;
+		uint32_t wait_ms;
+		int ret;
+
+		if (now >= deadline)
+			return -ETIMEDOUT;
+		if (now >= next_send) {
+			ret = uart_write_all(port, tx_buf, tx_len);
+			if (ret < 0)
+				return ret;
+			if (verbose > 1 && !logged_tx) {
+				size_t i;
+				printf("> ");
+				for (i = 0; i < tx_len; ++i)
+					printf("%02x ", tx_buf[i]);
+				putchar('\n');
+				fflush(stdout);
+				logged_tx = 1;
+			}
+			next_send = ws63_deadline_after_ms(now, interval_ms);
+		}
+		now = ws63_now_ms();
+		wait_until = next_send < deadline ? next_send : deadline;
+		wait_ms = now >= wait_until ? 0u :
+			  (uint32_t)(wait_until - now);
+		if (wait_ms == 0)
+			continue;
+		ret = ws63_wait_frame_reader(port, &reader, WS63_ACK_TYPE,
+					     wait_ms, &frame, verbose);
+		if (ret == 0)
+			return ws63_validate_ack_frame(&frame);
+		if (ret != -ETIMEDOUT)
+			return ret;
+	}
 }
 
 #endif /* WS63_IO_H */

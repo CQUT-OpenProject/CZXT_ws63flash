@@ -31,6 +31,8 @@ static int ymodem_nak_sent;
 static int stub_write_error;
 static uint8_t last_tx_packet[1029];
 static size_t last_tx_len;
+static int handshake_writes;
+static int handshake_ack_after;
 
 static void rx_reset(void)
 {
@@ -73,6 +75,20 @@ int uart_write_all(ws63_port_t *port, const void *buf, size_t len)
 		return -EINVAL;
 	memcpy(last_tx_packet, p, len);
 	last_tx_len = len;
+
+	if (len == 18 && p[0] == 0xef && p[1] == 0xbe &&
+	    p[2] == 0xad && p[3] == 0xde && p[6] == 0xf0 && p[7] == 0x0f) {
+		handshake_writes++;
+		if (handshake_ack_after > 0 &&
+		    handshake_writes >= handshake_ack_after) {
+			uint8_t ack[16];
+			uint8_t payload[2] = { 0x5a, 0x00 };
+			size_t n = ws63_encode_frame(ack, sizeof(ack), 0xe1,
+						     payload, 2);
+			rx_push(ack, n);
+		}
+		return 0;
+	}
 
 	if (len == 1 && p[0] == EOT) {
 		uint8_t reply[2] = { ACK, YMODEM_C };
@@ -266,6 +282,45 @@ static int test_ack_stream(void)
 	return 0;
 }
 
+static int test_repeating_and_reader(void)
+{
+	struct cmddef cmd = WS63E_FLASHINFO[CMD_HANDSHAKE];
+	struct ws63_frame_reader reader;
+	struct ws63_rx_frame frame;
+	ws63_port_t port;
+	uint8_t ack[16];
+	uint8_t payload[2] = { 0x5a, 0xa5 };
+	size_t n;
+
+	uart_port_init(&port);
+	rx_reset();
+	handshake_writes = 0;
+	handshake_ack_after = 3;
+	CHECK(ws63_wait_ack_repeating(&port, &cmd, 1u, 500u, 0) == 0);
+	CHECK(handshake_writes >= 3);
+
+	handshake_ack_after = 0;
+	handshake_writes = 0;
+	rx_reset();
+	CHECK(ws63_wait_ack_repeating(&port, &cmd, 1u, 5u, 0) == -ETIMEDOUT);
+	CHECK(handshake_writes >= 1);
+
+	/* A timeout in the middle of a frame must not discard partial bytes. */
+	rx_reset();
+	n = ws63_encode_frame(ack, sizeof(ack), 0xe1, payload, 2);
+	CHECK(n == 12);
+	rx_push(ack, 6);
+	ws63_frame_reader_init(&reader);
+	CHECK(ws63_wait_frame_reader(&port, &reader, WS63_ACK_TYPE, 2u,
+				     &frame, 0) == -ETIMEDOUT);
+	CHECK(reader.have == 6);
+	rx_push(ack + 6, n - 6);
+	CHECK(ws63_wait_frame_reader(&port, &reader, WS63_ACK_TYPE, 100u,
+				     &frame, 0) == 0);
+	CHECK(frame.type == 0xe1 && frame.payload_len == 2);
+	CHECK(memcmp(frame.payload, payload, 2) == 0);
+	return 0;
+}
 static int test_ymodem(void)
 {
 	FILE *f;
@@ -376,10 +431,9 @@ int main(void)
 	CHECK(test_crc_and_frame() == 0);
 	CHECK(test_fwpkg_rules() == 0);
 	CHECK(test_ack_stream() == 0);
+	CHECK(test_repeating_and_reader() == 0);
 	CHECK(test_ymodem() == 0);
 	CHECK(test_sha256_and_signer() == 0);
 	printf("all core tests passed\n");
 	return 0;
 }
-
-

@@ -74,10 +74,10 @@ static int win32_configure_port(ws63_port_t *port, int baud)
 		return -EIO;
 
 	memset(&timeouts, 0, sizeof(timeouts));
-	/* Return available bytes immediately; otherwise wait up to 100 ms. */
+	/* Return available bytes immediately; otherwise poll every 10 ms. */
 	timeouts.ReadIntervalTimeout = MAXDWORD;
 	timeouts.ReadTotalTimeoutMultiplier = MAXDWORD;
-	timeouts.ReadTotalTimeoutConstant = 100;
+	timeouts.ReadTotalTimeoutConstant = 10;
 	timeouts.WriteTotalTimeoutMultiplier = 0;
 	timeouts.WriteTotalTimeoutConstant = 5000;
 	if (!SetCommTimeouts(port->handle, &timeouts))
@@ -160,6 +160,7 @@ void uart_close(ws63_port_t *port)
 #include <termios.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <strings.h>
 #if defined(__APPLE__) && defined(HAVE_DECL_IOSSIOSPEED) && HAVE_DECL_IOSSIOSPEED
 #include <IOKit/serial/ioss.h>
@@ -260,7 +261,7 @@ int uart_open(ws63_port_t *port, const char *ttydev, int baud)
 #endif
 	tty.c_cflag |= CS8 | CLOCAL | CREAD;
 	tty.c_cc[VMIN] = 0;
-	tty.c_cc[VTIME] = 1;
+	tty.c_cc[VTIME] = 0;
 
 	if (tcsetattr(port->fd, TCSANOW, &tty) < 0) {
 		int err = errno;
@@ -285,11 +286,30 @@ int uart_open(ws63_port_t *port, const char *ttydev, int baud)
 
 int uart_read(ws63_port_t *port, void *buf, size_t len)
 {
+	fd_set fds;
+	struct timeval timeout;
+	int ready;
 	ssize_t ret;
+
 	if (!port->is_open)
 		return -EBADF;
 	if (len == 0)
 		return 0;
+
+	for (;;) {
+		FD_ZERO(&fds);
+		FD_SET(port->fd, &fds);
+		timeout.tv_sec = 0;
+		timeout.tv_usec = 10000;
+		ready = select(port->fd + 1, &fds, NULL, NULL, &timeout);
+		if (ready >= 0)
+			break;
+		if (errno != EINTR)
+			return -errno;
+	}
+	if (ready == 0)
+		return 0;
+
 	do {
 		ret = read(port->fd, buf, len);
 	} while (ret < 0 && errno == EINTR);

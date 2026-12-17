@@ -24,7 +24,7 @@
 #include <string.h>
 
 #define RESET_SCAN_TIMEOUT_MS 15000u
-#define HANDSHAKE_ACK_TIMEOUT_MS 500u
+#define HANDSHAKE_INTERVAL_MS 10u
 #define LOADER_DONE_ACK_TIMEOUT_MS 30000u
 #define RESET_ACK_TIMEOUT_MS 5000u
 #define PROGRAM_FLASH_ADDR 0x230000u
@@ -257,37 +257,29 @@ static int name_selected(const struct cli_args *args, const char *name)
 
 static int handshake_device(ws63_port_t *port, const struct cli_args *args)
 {
-	uint64_t deadline = ws63_deadline_after_ms(ws63_now_ms(),
-						   RESET_SCAN_TIMEOUT_MS);
+	struct cmddef cmd = WS63E_FLASHINFO[CMD_HANDSHAKE];
+	int ret;
+
 	printf("Waiting for device reset...\n");
 	fflush(stdout);
+	if (!args->late_baud && args->baud != 115200)
+		ws63_store_le32(cmd.dat, (uint32_t)args->baud);
 
-	while (ws63_now_ms() < deadline) {
-		struct cmddef cmd = WS63E_FLASHINFO[CMD_HANDSHAKE];
-		int ret;
-		if (!args->late_baud && args->baud != 115200)
-			ws63_store_le32(cmd.dat, (uint32_t)args->baud);
-		ret = ws63_send_cmddef(port, &cmd, args->verbose);
+	/* H3863 has no BOOT button: keep handshake frames arriving every 10 ms
+	 * while the user presses RST, matching BurnTool's precise timer cadence. */
+	ret = ws63_wait_ack_repeating(port, &cmd, HANDSHAKE_INTERVAL_MS,
+				      RESET_SCAN_TIMEOUT_MS, args->verbose);
+	if (ret < 0)
+		return ret;
+	if (!args->late_baud && args->baud != 115200) {
+		ret = uart_open(port, NULL, args->baud);
 		if (ret < 0)
 			return ret;
-		ret = ws63_wait_ack(port, args->verbose,
-				    HANDSHAKE_ACK_TIMEOUT_MS);
-		if (ret == 0) {
-			if (!args->late_baud && args->baud != 115200) {
-				ret = uart_open(port, NULL, args->baud);
-				if (ret < 0)
-					return ret;
-			}
-			printf("Establishing ymodem session...\n");
-			fflush(stdout);
-			return 0;
-		}
-		if (ret != -ETIMEDOUT)
-			return ret;
 	}
-	return -ETIMEDOUT;
+	printf("Establishing ymodem session...\n");
+	fflush(stdout);
+	return 0;
 }
-
 static int switch_late_baud(ws63_port_t *port, const struct cli_args *args)
 {
 	struct cmddef cmd = WS63E_FLASHINFO[CMD_SETBAUDR];
