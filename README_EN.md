@@ -1,10 +1,12 @@
-# ws63flash
+# CZXT_ws63flash
 
 English | [简体中文](README.md)
 
-`ws63flash` is a portable, hardened reverse implementation of HiSilicon's WS63 serial flashing flow. It keeps the original command-line interface while fixing erase-size handling, ACK/CRC validation, YMODEM timeouts, and Windows binary I/O.
+This independently maintained fork of [ws63flash](https://github.com/goodspeed34/ws63flash) targets BearPi-Pico H3863 (WS63). We revisited the BurnTool serial protocol and kept the upstream CLI.
 
-## Native build (recommended)
+[Changelog](CHANGELOG.md) · [Protocol notes (Chinese)](docs/protocol.md)
+
+## Build with CMake
 
 Requirements: CMake 3.16+ and a C11 compiler (MSVC on Windows; GCC or Clang on Linux/macOS).
 
@@ -20,7 +22,7 @@ Windows release binaries use the static MSVC runtime (`/MT`) and do not depend o
 - `ws63fwpkg.exe`
 - `ws63sign.exe`
 
-Autotools files are kept for older build scripts, but CMake is the preferred cross-platform build.
+To install into a local directory, run `cmake --install build --config Release --prefix ./install`.
 
 ## Usage
 
@@ -61,10 +63,10 @@ ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
 
 ## Safety and accuracy fixes
 
-- Package erase sizes use each image's `burn_size`, rounded up to 4 KiB exactly like the official `WifiBurnCtrl::HandleImageOthers` rule. `0` means no erase; `0xFFFFFFFF` means whole-chip erase. The incorrect 8 KiB length rounding was removed.
+- Package erase sizes use each image's `burn_size`, rounded up to 4 KiB for ordinary flash images. `0` means no erase; `0xFFFFFFFF` means whole-chip erase. The incorrect 8 KiB length rounding was removed.
 - Raw `--write` images have no `burn_size`, so their erase length is aligned up to 4 KiB.
 - Every SEBOOT frame validates magic, length, type/complement, and CRC16/XMODEM; ACK results and timeouts are checked.
-- On H3863 boards with only a RST button, handshake frames are streamed every 10 ms to catch the short ROM boot window, matching BurnTool's timer cadence.
+- On H3863 boards with only a RST button, handshake frames are streamed every 10 ms to catch the short ROM boot window.
 - Each `DOWNLOAD` waits for the post-erase ACK and then for the bootloader's image-complete ACK after YMODEM closes.
 - YMODEM retries on NAK/timeout, reports short reads and write failures, and cannot spin forever.
 - All firmware, package, and signing files use binary mode. `--inject` uses explicit little-endian encoding instead of writing host structs.
@@ -76,6 +78,11 @@ Non-destructive hardware validation has been completed on an H3863 board (CH340,
 
 `ws63sign` preserves the upstream reverse implementation's behavior: it writes the 0x300-byte metadata header, code length, SHA-256 hash, and 16-byte zero padding, while leaving the public-key, certificate, and vendor ECC signature areas zero. It is not a complete secure-boot signer with the vendor private key; `--write-program` relies on this behavior. Production secure-boot images must be signed with the official signing chain.
 
+## Acknowledgments
+
+Gong Zhile <gongzl@stu.hebust.edu.cn> wrote and maintained the upstream project.
+qi-xmu contributed macOS improvements. HiFoss Community sponsored the hardware.
+
 ## License
 
-GNU GPL v3. See [COPYING](COPYING).
+GNU GPL v3 or later. See [LICENSE](LICENSE).

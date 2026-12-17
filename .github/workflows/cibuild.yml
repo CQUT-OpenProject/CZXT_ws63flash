@@ -23,7 +23,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build/Release/ws63flash.exe, build/Release/ws63fwpkg.exe, build/Release/ws63sign.exe dist/
-          Copy-Item README.md, README.en.md, LICENSE dist/
+          Copy-Item README.md, README_EN.md, CHANGELOG.md, docs, LICENSE dist/ -Recurse
           Compress-Archive -Path dist/* -DestinationPath ws63flash-windows-x64.zip
       - name: Upload Windows package
         if: runner.os == 'Windows'
