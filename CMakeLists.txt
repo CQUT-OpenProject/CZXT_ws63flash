@@ -44,6 +44,11 @@ if(BUILD_TESTING)
   add_executable(test_core tests/test_core.c src/sha256_min.c)
   target_include_directories(test_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   add_test(NAME core COMMAND test_core)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME integration COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_integration.py $<TARGET_FILE:ws63flash>)
+  endif()
   add_test(NAME cli
     COMMAND ${CMAKE_COMMAND}
       -DWS63FLASH=$<TARGET_FILE:ws63flash>
