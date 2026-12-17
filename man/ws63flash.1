@@ -3,36 +3,60 @@
 ws63flash \- flashing utility for Hisilicon WS63
 
 .SH SYNOPSIS
-.B ws63flash
-[\fIOPTION...\fR] --flash \fITTY FWPKG\fR [\fIBIN...\fR]
-
-.B ws63flash
-[\fIOPTION...\fR] --write \fITTY LOADERBOOT\fR [\fIBIN@ADDR...\fR]
-
-.B ws63flash
-[\fIOPTION...\fR] --write-program \fITTY BIN\fR
-
-.B ws63flash
-[\fIOPTION...\fR] --erase \fITTY\fR
-
-.SH ACTIONS
+.B ws63flash COMMAND [OPTIONS]
+.SH SUBCOMMANDS
 .TP
-.B \-f, --flash
-flash a fwpkg file
-
+.B list [--json]
+Enumerate ports and available USB identifiers.
 .TP
-.B \-w, --write
-write bin(s) to specific address
-
+.B probe PORT [--loader FILE]
+Handshake only, or execute a trusted loader in RAM and reset.
 .TP
-.B \--write-program
-write a machine code binary
-
+.B info PACKAGE [--json]
+Inspect table and image hashes.
 .TP
-.B \-e, --erase
-erase the flash memory
-
+.B extract PACKAGE [IMAGE] --out DIR
+Extract selected or all images without overwriting existing files.
+.TP
+.B build LOADER [BIN@ADDR...] --out PACKAGE
+Create a firmware package.
+.TP
+.B inject PACKAGE BIN@ADDR... --out NEW_PACKAGE
+Append images to a new package.
+.TP
+.B sign INPUT --out OUTPUT
+Generate experimental metadata without vendor ECC signatures.
+.TP
+.B help [COMMAND]
+List commands or show detailed usage and options.
+.TP
+.B flash PORT PACKAGE [IMAGE...]
+Flash all normal images or select by name.
+.TP
+.B write PORT LOADER [BIN@ADDR...]
+Write files at hexadecimal addresses.
+.TP
+.B erase PORT --allow-chip-erase
+Erase the entire flash.
 .SH OPTIONS
+.TP
+.B --dry-run
+Omit PORT and validate the plan offline.
+.TP
+.B --layout FILE
+Read hexadecimal size=BYTES and optional protect=START:LENGTH lines.
+.TP
+.B --protect START:LENGTH
+Deny writes and erases intersecting this hexadecimal range. Repeatable.
+.TP
+.B --allow-chip-erase
+Permit chip erase only without protected ranges and before any write.
+.TP
+.B --timeout SEC --retries N
+ROM handshake only. Defaults to 15 seconds and zero retries.
+.TP
+.B --json
+Emit machine-readable results for list, info, probe and flashing commands.
 .TP
 .B \-b, --baud
 set the flashing serial baudrate

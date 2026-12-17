@@ -18,7 +18,7 @@
 | fwpkg 的 `burn_size = 0` | 跳过擦除 |
 | fwpkg 的 `burn_size = 0xFFFFFFFF` | 整片擦除 |
 | 其他 fwpkg 镜像 | 将 `burn_size` 向上对齐至 4 KiB |
-| `--write` 裸镜像 | 将文件长度向上对齐至 4 KiB |
+| `write` 裸镜像 | 将文件长度向上对齐至 4 KiB |
 
 旧实现用镜像长度按 8 KiB 对齐，可能偏离包中指定的擦除范围。例如，长度为 4097 字节的镜像若指定 `burn_size = 0`，仍应跳过擦除。详见[包解析和范围检查](../src/fwpkg.h)。
 

@@ -2,9 +2,21 @@
 
 English | [简体中文](README.md)
 
-This independently maintained fork of [ws63flash](https://github.com/goodspeed34/ws63flash) targets BearPi-Pico H3863 (WS63). We revisited the BurnTool serial protocol and kept the upstream CLI.
+This independently maintained fork of [ws63flash](https://github.com/goodspeed34/ws63flash) targets BearPi-Pico H3863 (WS63). We revisited the BurnTool serial protocol and merged the utilities into a single CLI.
 
-[Changelog](CHANGELOG.md) · [Protocol notes (Chinese)](docs/protocol.md)
+[Changelog](https://github.com/CQUT-OpenProject/CZXT_ws63flash/releases) · [Protocol notes (Chinese)](docs/protocol.md)
+
+## Downloads and releases
+
+[GitHub Releases](https://github.com/CQUT-OpenProject/CZXT_ws63flash/releases) provides static Linux amd64 and arm64 binaries, macOS arm64 and Windows amd64 executables, and `SHA256SUMS`. On Linux, download the binary and manifest into the same directory and run:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+chmod +x ws63flash-linux-amd64
+./ws63flash-linux-amd64 help
+```
+
+To release, update the CMake project version and push a matching `vX.Y.Z` tag such as `v0.4.0`. GitHub Actions builds, tests and checks the executable version on all four targets before generating checksums and publishing the release.
 
 ## Build with CMake
 
@@ -16,68 +28,62 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Windows release binaries use the static MSVC runtime (`/MT`) and do not depend on MSYS2, Qt, `libburn.dll`, or the VC++ redistributable:
+Only `ws63flash` is installed. Windows uses the static runtime. Python 3 is optional for integration tests and unnecessary at runtime.
 
-- `ws63flash.exe`
-- `ws63fwpkg.exe`
-- `ws63sign.exe`
+## CLI
 
-To install into a local directory, run `cmake --install build --config Release --prefix ./install`.
-
-## Usage
-
-Flash an fwpkg:
+Run `ws63flash help` to list commands. Use `ws63flash help flash` or `ws63flash flash --help` for usage, protection options and an offline example.
 
 ```sh
-ws63flash --flash COM3 path/to/fwpkg
-ws63flash --flash /dev/ttyUSB0 /path/to/fwpkg
+ws63flash list --json
+ws63flash probe COM3 --timeout 15 --retries 1
+ws63flash probe COM3 --loader loader.bin -b921600 --late-baud
+ws63flash info app.fwpkg --json
+ws63flash extract app.fwpkg app.bin --out images
+ws63flash extract app.fwpkg --out all-images
+ws63flash build loader.bin app.bin@0x230000 --out app.fwpkg
+ws63flash inject app.fwpkg extra.bin@0x300000 --out updated.fwpkg
+ws63flash sign program.bin --out program.signed
+ws63flash flash --dry-run app.fwpkg app.bin --layout board.conf --json
+ws63flash flash COM3 app.fwpkg app.bin --layout board.conf
+ws63flash write --dry-run loader.bin app.bin@0x230000 --protect 0x0:0x1000
 ```
 
-Use 921600 baud:
+- Probe defaults to ROM handshake only. Press RST again to resume boot. Only use a trusted --loader as it executes in RAM before reset. Probe sends no flash commands. Timeout (1–3600 seconds, default 15) and retries (0–10, default 0) apply only to ROM handshake timeouts.
+- List includes available USB metadata. Info checks table CRC and hashes each image. Extract accepts plain ASCII alphanumeric names with dots, underscores and hyphens and refuses overwrite.
+- Use --json with list, info, probe and flashing operations. Check exit status and read diagnostics on stderr. Counts reflect image completion ACKs. The verified field stays false.
+- Omit PORT with --dry-run. No serial access occurs. Omitting image names selects all normal flash entries. Check board compatibility and recovery options before writing.
 
-```sh
-ws63flash -b921600 --flash COM3 path/to/fwpkg
+## Partition protection
+
+Illustrative syntax only. Supply hexadecimal byte capacity and physical ranges from the actual SDK layout. Partition IDs are not addresses.
+
+```ini
+# board.conf
+size=0x400000
+protect=0x0:0x1000
+protect=0x3F8000:0x8000
 ```
 
-Flash selected images (loaderBoot is always included automatically):
-
-```sh
-ws63flash --flash COM3 path/to/fwpkg ws63-liteos-app-sign.bin
-```
-
-Write raw binaries to explicit addresses, or erase the whole flash:
-
-```sh
-ws63flash --write COM3 root_loaderboot_sign.bin ws63-liteos-app-sign.bin@0x230000
-ws63flash --erase COM3
-```
-
-Options: `-b`/`--baud`, `--late-baud`, `-v`/`--verbose`, `--help`, `--version`. On Windows, `COM3` is automatically opened as `\\.\COM3`.
-
-Firmware package helper:
-
-```sh
-ws63fwpkg --build LOADERBOOT [BIN@ADDR...] --out out.fwpkg
-ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
-```
+Supply one size and any number of protect lines. Repeat --protect START:LENGTH for additional ranges. Without --layout, physical capacity is unknown. Address overflow, overlap, explicit protection and 4 KiB erase start alignment are still checked. Whole-chip erase requires `ws63flash erase PORT --allow-chip-erase`. Package chip erase also requires explicit authorization and must be the first selected flash operation. Any protected range forbids chip erase.
 
 ## Safety and accuracy fixes
 
 - Package erase sizes use each image's `burn_size`, rounded up to 4 KiB for ordinary flash images. `0` means no erase; `0xFFFFFFFF` means whole-chip erase. The incorrect 8 KiB length rounding was removed.
 - Before transferring loaderBoot, the tool checks write and aligned erase ranges for all ordinary flash images. Package parsing rejects undocumented erase values from `0xF0FFFFFF` through `0xFFFFFFFE`.
-- Raw `--write` images have no `burn_size`, so their erase length is aligned up to 4 KiB.
+- Raw `write` images have no `burn_size`, so their erase length is aligned up to 4 KiB.
 - Every SEBOOT frame validates magic, length, type/complement, and CRC16/XMODEM; ACK results and timeouts are checked.
 - On H3863 boards with only a RST button, handshake frames are streamed every 10 ms to catch the short ROM boot window.
 - Each `DOWNLOAD` waits for the post-erase ACK and then for the bootloader's image-complete ACK after YMODEM closes.
 - YMODEM retries on NAK/timeout, reports short reads and write failures, and cannot spin forever.
-- All firmware, package, and signing files use binary mode. `--inject` uses explicit little-endian encoding instead of writing host structs.
+- All firmware, package, and signing files use binary mode. `inject` uses explicit little-endian encoding instead of writing host structs.
 - fwpkg parsing and injection validate table CRC, bounds, 32-bit address wrap, duplicate names, and unsafe same-file overwrites.
 
 ## Important limitations
 
 Non-destructive hardware validation has been completed on an H3863 board (CH340, `COM3`, RST-only): handshake, loaderBoot RAM upload, YMODEM, 921600 late-baud switching, and reset all passed. Actual Flash erase/write has not yet been verified; before writing, use known-good firmware matching the board and keep a recovery method available.
 
-`ws63sign` preserves the upstream reverse implementation's behavior: it writes the 0x300-byte metadata header, code length, SHA-256 hash, and 16-byte zero padding, while leaving the public-key, certificate, and vendor ECC signature areas zero. It is not a complete secure-boot signer with the vendor private key; `--write-program` relies on this behavior. Production secure-boot images must be signed with the official signing chain.
+`ws63flash sign` preserves the upstream reverse implementation's behavior: it writes the 0x300-byte metadata header, code length, SHA-256 hash, and 16-byte zero padding, while leaving the public-key, certificate, and vendor ECC signature areas zero. It is not a complete secure-boot signer with the vendor private key. Production secure-boot images must be signed with the official signing chain.
 
 ## Acknowledgments
 
