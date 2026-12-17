@@ -6,124 +6,106 @@
   it under the terms of the GNU General Public License as published by
   the Free Software Foundation, either version 3 of the License, or
   (at your option) any later version.
-
-  This program is distributed in the hope that it will be useful,
-  but WITHOUT ANY WARRANTY; without even the implied warranty of
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-  GNU General Public License for more details.
-
-  You should have received a copy of the GNU General Public License
-  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-#ifndef _WS63SIGN_H_
-#define _WS63SIGN_H_
+#ifndef WS63SIGN_H
+#define WS63SIGN_H
 
-#include "config.h"
-#include "sha256.h"
+#include "compat.h"
+#include "sha256_min.h"
 
-#include <endian.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
-#define ROOTPUBK_KEY_AREA_IID		(0x4b0f2d1e)
-#define ROOTPUBK_STRUCT_VERSION		(0x00010000)
-#define ROOTPUBK_KEY_BRAINPOOL256	(0x2a13c812)
-#define ROOTPUBK_KEY_LENGTH		(0x00000004)
+#define ROOTPUBK_KEY_AREA_IID 0x4b0f2d1eu
+#define ROOTPUBK_STRUCT_VERSION 0x00010000u
+#define ROOTPUBK_KEY_BRAINPOOL256 0x2a13c812u
 
-#define CODEINFO_KEY_AREA_IID		(0x4b0f2d2d)
-#define FLASH_NO_ENCRY_FLAG		(0x3c7896e1)
+#define CODEINFO_KEY_AREA_IID 0x4b0f2d2du
+#define FLASH_NO_ENCRY_FLAG 0x3c7896e1u
 
-#pragma pack(push,1)
-struct ws63_rootpubk_header {
-	uint32_t	image_id;
-	uint32_t	struct_ver;
-	uint32_t	struct_len;
-	uint32_t	key_owner_id;
-	uint32_t	_unknown;
-	uint32_t	key_id;
-	uint32_t	key_alg;
-	uint32_t	ecc_curve_type;
-	uint32_t	key_len;
-};				/* Ofs = x0 */
-#pragma pack(pop)
-
-#pragma pack(push,1)
-struct ws63_codeinfo_header {
-	uint32_t	image_id;
-	uint32_t	struct_ver;
-	uint32_t	struct_len;
-	uint32_t	signature_len;
-	uint32_t	version_ext;
-	uint32_t	mask_ver_ext;
-	uint32_t	msid_ext;
-	uint32_t	mask_msid_ext;
-	uint32_t	code_addr;
-	uint32_t	code_len;
-	uint8_t		code_hash[32];	/* sha256 chksum */
-	uint32_t	code_enc_flag;
-	
-};				/* Ofs = 0x100 */
-#pragma pack(pop)
+#define WS63SIGN_HEADER_SIZE 0x300u
+#define WS63SIGN_ROOT_OFFSET 0x000u
+#define WS63SIGN_CODEINFO_OFFSET 0x100u
 
 struct ws63sign_ctx {
-	unsigned char		buf[0x300];
-	size_t			len;
-	struct sha256_ctx	sha256_ctx;
+	uint8_t buf[WS63SIGN_HEADER_SIZE];
+	uint64_t len;
+	struct ws63_sha256_ctx sha256_ctx;
 };
 
-static void
-ws63sign_init(struct ws63sign_ctx *ctx)
+static inline void ws63sign_put32(struct ws63sign_ctx *ctx, size_t offset,
+				  uint32_t value)
 {
+	ws63_store_le32(ctx->buf + offset, value);
+}
+
+static inline void ws63sign_init(struct ws63sign_ctx *ctx)
+{
+	uint8_t *root;
+	uint8_t *codei;
+
 	memset(ctx, 0, sizeof(*ctx));
-	sha256_init_ctx(&ctx->sha256_ctx);
+	ws63_sha256_init(&ctx->sha256_ctx);
+	root = ctx->buf + WS63SIGN_ROOT_OFFSET;
+	codei = ctx->buf + WS63SIGN_CODEINFO_OFFSET;
 
-	struct ws63_rootpubk_header *rootpubk = (void *) ctx->buf;
+	ws63_store_le32(root + 0, ROOTPUBK_KEY_AREA_IID);
+	ws63_store_le32(root + 4, ROOTPUBK_STRUCT_VERSION);
+	ws63_store_le32(root + 8, 0x100u);
+	ws63_store_le32(root + 12, 0x40u);
+	ws63_store_le32(root + 16, 0x1u);
+	ws63_store_le32(root + 20, 0x1u);
+	ws63_store_le32(root + 24, ROOTPUBK_KEY_BRAINPOOL256);
+	ws63_store_le32(root + 28, ROOTPUBK_KEY_BRAINPOOL256);
+	ws63_store_le32(root + 32, 0x40u);
 
-	rootpubk->image_id       = htole32(ROOTPUBK_KEY_AREA_IID);
-	rootpubk->struct_ver     = htole32(ROOTPUBK_STRUCT_VERSION);
-	rootpubk->struct_len     = htole32(0x100);
-	rootpubk->key_owner_id   = htole32(0x40);
-
-	/* An unknown field which doesn't exist in the reference. */
-	rootpubk->_unknown       = htole32(0x1);
-
-	rootpubk->key_id	       = htole32(0x1);
-	rootpubk->key_alg	       = htole32(ROOTPUBK_KEY_BRAINPOOL256);
-	rootpubk->ecc_curve_type = htole32(ROOTPUBK_KEY_BRAINPOOL256);
-	rootpubk->key_len	       = htole32(0x40);
-
-	struct ws63_codeinfo_header *codei = (void *) ctx->buf + 0x100;
-
-	codei->image_id	     = htole32(CODEINFO_KEY_AREA_IID);
-	codei->struct_ver    = htole32(ROOTPUBK_STRUCT_VERSION);
-	codei->struct_len    = htole32(0x200);
-	codei->signature_len = htole32(0x40);
-
-	codei->code_enc_flag = htole32(FLASH_NO_ENCRY_FLAG);
+	ws63_store_le32(codei + 0, CODEINFO_KEY_AREA_IID);
+	ws63_store_le32(codei + 4, ROOTPUBK_STRUCT_VERSION);
+	ws63_store_le32(codei + 8, 0x200u);
+	ws63_store_le32(codei + 12, 0x40u);
+	/* code_len is at +36, hash at +40, code_enc_flag at +72. */
+	ws63_store_le32(codei + 36, 0);
+	ws63_store_le32(codei + 72, FLASH_NO_ENCRY_FLAG);
 }
 
-static void
-ws63sign_feed(struct ws63sign_ctx *ctx, const uint8_t *code, size_t len)
+static inline int ws63sign_feed(struct ws63sign_ctx *ctx, const void *data,
+				size_t len)
 {
-	sha256_process_bytes(code, len, &ctx->sha256_ctx);
+	if (!ctx || (len != 0 && !data) ||
+	    ctx->len > (uint64_t)UINT32_MAX - 15u ||
+	    (uint64_t)len > (uint64_t)UINT32_MAX - 15u - ctx->len)
+		return -EOVERFLOW;
+	ws63_sha256_update(data, len, &ctx->sha256_ctx);
 	ctx->len += len;
+	return 0;
 }
 
-static size_t
-ws63sign_finalize(struct ws63sign_ctx *ctx)
+static inline int ws63sign_finalize(struct ws63sign_ctx *ctx,
+				    size_t *padding_out)
 {
-	struct ws63_codeinfo_header *codei = (void *) ctx->buf + 0x100;
-	size_t aligned_len = (ctx->len + 15) & ~15;
-	size_t padding = aligned_len - ctx->len;
+	static const uint8_t zeros[16] = { 0 };
+	uint64_t aligned_len;
+	size_t padding;
+	uint8_t *codei;
 
-	unsigned char nil128[16] = { 0 };
-	sha256_process_bytes(nil128, aligned_len - ctx->len, &ctx->sha256_ctx);
-	sha256_finish_ctx(&ctx->sha256_ctx, codei->code_hash);
-
-	ctx->len	= aligned_len;
-	codei->code_len = htole32(ctx->len);
-	return padding;
+	if (!ctx || !padding_out)
+		return -EINVAL;
+	if (ctx->len > UINT32_MAX - 15u)
+		return -EOVERFLOW;
+	aligned_len = ws63_align_up_u64(ctx->len, 16u);
+	if (aligned_len == UINT64_MAX || aligned_len > UINT32_MAX)
+		return -EOVERFLOW;
+	padding = (size_t)(aligned_len - ctx->len);
+	if (padding != 0)
+		ws63_sha256_update(zeros, padding, &ctx->sha256_ctx);
+	codei = ctx->buf + WS63SIGN_CODEINFO_OFFSET;
+	ws63_sha256_final(&ctx->sha256_ctx, codei + 40);
+	ws63_store_le32(codei + 36, (uint32_t)aligned_len);
+	ctx->len = aligned_len;
+	*padding_out = padding;
+	return 0;
 }
 
-#endif	/* _WS63SIGN_H_ */
+#endif /* WS63SIGN_H */
