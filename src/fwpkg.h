@@ -135,6 +135,49 @@ static inline struct fwpkg_header *fwpkg_read_header(FILE *f)
 	return header;
 }
 
+static inline int fwpkg_check_flash_range(uint32_t addr, uint32_t erase_size)
+{
+	if (erase_size == 0 || erase_size == UINT32_MAX)
+		return 0;
+	if ((uint64_t)addr + erase_size > (uint64_t)UINT32_MAX + 1u)
+		return -EOVERFLOW;
+	return 0;
+}
+
+/* Preserve the two known erase modes. Do not interpret undocumented
+ * high values as ordinary lengths or pass them through to the device. */
+static inline int fwpkg_erase_size_for_bin(const struct fwpkg_bin_info *bin,
+					   uint32_t *erase_size_out)
+{
+	uint32_t erase_size;
+	uint64_t aligned;
+
+	if (!bin || !erase_size_out || bin->type_2 != 1 || bin->length == 0)
+		return -EINVAL;
+	if ((uint64_t)bin->burn_addr + bin->length > (uint64_t)UINT32_MAX + 1u)
+		return -EOVERFLOW;
+	erase_size = bin->burn_size;
+	if (erase_size == 0) {
+		*erase_size_out = 0;
+		return 0;
+	}
+	if (erase_size == UINT32_MAX) {
+		*erase_size_out = UINT32_MAX;
+		return 0;
+	}
+	if (erase_size > 0xf0fffffeu)
+		return -ENOTSUP;
+	if (erase_size < bin->length)
+		return -EINVAL;
+	aligned = ws63_align_up_u64(erase_size, WS63_FLASH_ERASE_ALIGN);
+	if (aligned > UINT32_MAX)
+		return -EOVERFLOW;
+	if (fwpkg_check_flash_range(bin->burn_addr, (uint32_t)aligned) != 0)
+		return -EOVERFLOW;
+	*erase_size_out = (uint32_t)aligned;
+	return 0;
+}
+
 static inline struct fwpkg_bin_info *fwpkg_read_bin_infos(FILE *f,
 						   struct fwpkg_header *header)
 {
@@ -199,20 +242,16 @@ static inline struct fwpkg_bin_info *fwpkg_read_bin_infos(FILE *f,
 				bin->name);
 			goto fail;
 		}
-		if (bin->type_2 == 1 && bin->burn_size != 0 &&
-		    bin->burn_size != UINT32_MAX && bin->burn_size < bin->length) {
-			fprintf(stderr,
-				"Bad fwpkg entry '%s': burn_size is smaller than image length\n",
-				bin->name);
-			goto fail;
-		}
-		if (bin->type_2 == 1 && bin->burn_size != 0 &&
-		    bin->burn_size != UINT32_MAX &&
-		    (uint64_t)bin->burn_addr + bin->burn_size > (uint64_t)UINT32_MAX + 1u) {
-			fprintf(stderr,
-				"Bad fwpkg entry '%s': flash range wraps 32-bit address space\n",
-				bin->name);
-			goto fail;
+		/* Validate the entire table before any image can be written. */
+		if (bin->type_2 == 1) {
+			uint32_t erase_size;
+			int ret = fwpkg_erase_size_for_bin(bin, &erase_size);
+			if (ret < 0) {
+				fprintf(stderr, "Bad fwpkg entry '%s': invalid flash range "
+					"or burn_size 0x%08x: %s\n", bin->name,
+					(unsigned)bin->burn_size, strerror(-ret));
+				goto fail;
+			}
 		}
 	}
 	return bins;
@@ -220,48 +259,6 @@ static inline struct fwpkg_bin_info *fwpkg_read_bin_infos(FILE *f,
 fail:
 	free(bins);
 	return NULL;
-}
-
-static inline int fwpkg_check_flash_range(uint32_t addr, uint32_t erase_size)
-{
-	if (erase_size == 0 || erase_size == UINT32_MAX)
-		return 0;
-	if ((uint64_t)addr + erase_size > (uint64_t)UINT32_MAX + 1u)
-		return -EOVERFLOW;
-	return 0;
-}
-
-/*
- * Official BurnTool uses burn_size directly. A zero burn_size means no erase;
- * 0xFFFFFFFF means whole-chip erase. Other values are rounded up to the next
- * 4 KiB boundary, matching WifiBurnCtrl::HandleImageOthers().
- */
-static inline int fwpkg_erase_size_for_bin(const struct fwpkg_bin_info *bin,
-					   uint32_t *erase_size_out)
-{
-	uint32_t erase_size;
-	uint64_t aligned;
-
-	if (!bin || !erase_size_out || bin->type_2 != 1 || bin->length == 0)
-		return -EINVAL;
-	erase_size = bin->burn_size;
-	if (erase_size == 0) {
-		*erase_size_out = 0;
-		return 0;
-	}
-	if (erase_size == UINT32_MAX) {
-		*erase_size_out = UINT32_MAX;
-		return 0;
-	}
-	if (erase_size < bin->length)
-		return -EINVAL;
-	aligned = ws63_align_up_u64(erase_size, WS63_FLASH_ERASE_ALIGN);
-	if (aligned > UINT32_MAX)
-		return -EOVERFLOW;
-	if (fwpkg_check_flash_range(bin->burn_addr, (uint32_t)aligned) != 0)
-		return -EOVERFLOW;
-	*erase_size_out = (uint32_t)aligned;
-	return 0;
 }
 
 /* Used by raw --write images, which carry no burn_size metadata. */

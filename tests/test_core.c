@@ -233,9 +233,55 @@ static int test_fwpkg_rules(void)
 	CHECK(fwpkg_erase_size_for_bin(&bin, &erase) == 0 && erase == UINT32_MAX);
 	bin.burn_size = 0x400;
 	CHECK(fwpkg_erase_size_for_bin(&bin, &erase) != 0);
+	bin.burn_addr = 0;
+	bin.burn_size = 0xf0ffffffu;
+	CHECK(fwpkg_erase_size_for_bin(&bin, &erase) == -ENOTSUP);
+	bin.burn_addr = 0xfffff001u;
+	bin.burn_size = 0;
+	CHECK(fwpkg_erase_size_for_bin(&bin, &erase) == -EOVERFLOW);
+	bin.burn_size = UINT32_MAX;
+	CHECK(fwpkg_erase_size_for_bin(&bin, &erase) == -EOVERFLOW);
+	/* The payload fits, but rounding its erase range crosses 4 GiB. */
+	bin.length = bin.burn_size = 1;
+	CHECK(fwpkg_erase_size_for_bin(&bin, &erase) == -EOVERFLOW);
+	bin.burn_addr = 0xfffff000u;
+	CHECK(fwpkg_erase_size_for_bin(&bin, &erase) == 0 && erase == 4096);
 	CHECK(fwpkg_erase_size_for_length(0x12dbc0, &erase) == 0 && erase == 0x12e000);
 	CHECK(fwpkg_erase_size_for_length(0x1000, &erase) == 0 && erase == 0x1000);
 	CHECK(fwpkg_erase_size_for_length(0, &erase) != 0);
+	return 0;
+}
+
+static int test_package_preflight(void)
+{
+	struct fwpkg_header h = {0};
+	struct fwpkg_bin_info bin = {0};
+	uint8_t table[FWPKG_HEADER_SIZE + 2 * FWPKG_BIN_INFO_SIZE + 2] = {0};
+	FILE *f = ws63_tmpfile();
+	struct fwpkg_bin_info *bins;
+
+	CHECK(f != NULL);
+	h.cnt = 2;
+	h.len = sizeof(table);
+	bin.type_2 = 1;
+	bin.offset = sizeof(table) - 2;
+	bin.length = bin.burn_size = 1;
+	strcpy(bin.name, "first");
+	fwpkg_store_bin_info(&bin, table + FWPKG_HEADER_SIZE);
+	strcpy(bin.name, "second");
+	bin.offset++;
+	bin.burn_addr = 0xfffff001u;
+	fwpkg_store_bin_info(&bin, table + FWPKG_HEADER_SIZE + FWPKG_BIN_INFO_SIZE);
+	CHECK(ws63_fwrite_all(table, sizeof(table), f) == 0);
+	CHECK(fwpkg_read_bin_infos(f, &h) == NULL);
+	bin.burn_addr--;
+	fwpkg_store_bin_info(&bin, table + FWPKG_HEADER_SIZE + FWPKG_BIN_INFO_SIZE);
+	rewind(f);
+	CHECK(ws63_fwrite_all(table, sizeof(table), f) == 0);
+	bins = fwpkg_read_bin_infos(f, &h);
+	CHECK(bins != NULL);
+	free(bins);
+	fclose(f);
 	return 0;
 }
 
@@ -445,6 +491,7 @@ int main(void)
 {
 	CHECK(test_crc_and_frame() == 0);
 	CHECK(test_fwpkg_rules() == 0);
+	CHECK(test_package_preflight() == 0);
 	CHECK(test_ack_stream() == 0);
 	CHECK(test_repeating_and_reader() == 0);
 	CHECK(test_ymodem() == 0);

@@ -64,6 +64,7 @@ ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
 ## 安全性与准确性修正
 
 - fwpkg 擦除大小使用镜像的 `burn_size`，按常规擦除规则向上对齐到 4 KiB；`0` 表示不擦除，`0xFFFFFFFF` 表示整片擦除。不再错误地按镜像长度 8 KiB 取整。
+- 工具在传输 loaderBoot 前检查包内所有普通 Flash 镜像的写入范围和对齐后的擦除范围。除整片擦除标记外，拒绝含义未确认的 `0xF0FFFFFF` 至 `0xFFFFFFFE` 擦除值。
 - `--write` 没有 `burn_size` 元数据，因此按镜像长度向上对齐到 4 KiB。
 - 所有 SEBOOT 帧都校验魔数、长度、类型反码和 CRC16/XMODEM；ACK 校验结果并处理超时。
 - H3863 仅有 RST 键时，以 10 ms 间隔持续发送握手，以覆盖 ROM 启动窗口。

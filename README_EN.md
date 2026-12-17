@@ -64,6 +64,7 @@ ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
 ## Safety and accuracy fixes
 
 - Package erase sizes use each image's `burn_size`, rounded up to 4 KiB for ordinary flash images. `0` means no erase; `0xFFFFFFFF` means whole-chip erase. The incorrect 8 KiB length rounding was removed.
+- Before transferring loaderBoot, the tool checks write and aligned erase ranges for all ordinary flash images. Package parsing rejects undocumented erase values from `0xF0FFFFFF` through `0xFFFFFFFE`.
 - Raw `--write` images have no `burn_size`, so their erase length is aligned up to 4 KiB.
 - Every SEBOOT frame validates magic, length, type/complement, and CRC16/XMODEM; ACK results and timeouts are checked.
 - On H3863 boards with only a RST button, handshake frames are streamed every 10 ms to catch the short ROM boot window.

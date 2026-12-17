@@ -266,7 +266,7 @@ static int handshake_device(ws63_port_t *port, const struct cli_args *args)
 		ws63_store_le32(cmd.dat, (uint32_t)args->baud);
 
 	/* H3863 has no BOOT button: keep handshake frames arriving every 10 ms
-	 * while the user presses RST, matching BurnTool's precise timer cadence. */
+	 * while the user presses RST. */
 	ret = ws63_wait_ack_repeating(port, &cmd, HANDSHAKE_INTERVAL_MS,
 				      RESET_SCAN_TIMEOUT_MS, args->verbose);
 	if (ret < 0)

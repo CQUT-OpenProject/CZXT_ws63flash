@@ -5,6 +5,7 @@
 - Switched to a CMake-only build. See [build instructions](README_EN.md) for migration from Autotools.
 - Added native Windows, macOS and Linux builds, offline regression tests and Windows packaging.
 - Updated H3863 handshakes, frame checks, erase sizing and YMODEM retries.
+- Validate every ordinary flash image before transfer and reject undocumented erase values.
 - Hardened binary file handling, package parsing and injection.
 
 ## [Upstream](https://github.com/goodspeed34/ws63flash) releases
