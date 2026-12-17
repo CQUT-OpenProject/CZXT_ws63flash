@@ -99,11 +99,11 @@ static inline void ws63_print_serial_log(const uint8_t *buf, size_t len,
 	for (i = 0; i < len; ++i) {
 		if (buf[i] == '\n' || buf[i] == '\r' || buf[i] == '\t' ||
 		    (buf[i] >= 0x20u && buf[i] <= 0x7eu))
-			fputc(buf[i], stdout);
+			fputc(buf[i], stderr);
 		else if (verbose > 1)
-			printf("\\x%02x", (unsigned)buf[i]);
+			fprintf(stderr, "\\x%02x", (unsigned)buf[i]);
 	}
-	fflush(stdout);
+	fflush(stderr);
 }
 
 static inline void ws63_frame_reader_init(struct ws63_frame_reader *reader)
@@ -132,11 +132,11 @@ static inline int ws63_send_cmddef(ws63_port_t *port,
 		return ret;
 	if (verbose > 1) {
 		size_t i;
-		printf("> ");
+		fprintf(stderr, "> ");
 		for (i = 0; i < total; ++i)
-			printf("%02x ", buf[i]);
-		putchar('\n');
-		fflush(stdout);
+			fprintf(stderr, "%02x ", buf[i]);
+		fputc('\n', stderr);
+		fflush(stderr);
 	}
 	return 0;
 }
@@ -332,11 +332,11 @@ static inline int ws63_wait_ack_repeating(ws63_port_t *port,
 				return ret;
 			if (verbose > 1 && !logged_tx) {
 				size_t i;
-				printf("> ");
+				fprintf(stderr, "> ");
 				for (i = 0; i < tx_len; ++i)
-					printf("%02x ", tx_buf[i]);
-				putchar('\n');
-				fflush(stdout);
+					fprintf(stderr, "%02x ", tx_buf[i]);
+				fputc('\n', stderr);
+				fflush(stderr);
 				logged_tx = 1;
 			}
 			next_send = ws63_deadline_after_ms(now, interval_ms);

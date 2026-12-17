@@ -27,11 +27,9 @@ static void usage(FILE *out)
 {
 	fprintf(out,
 		"Usage:\n"
-		"  ws63fwpkg --build LOADERBOOT [BIN@ADDR...] [--out FWPKG]\n"
-		"  ws63fwpkg --inject FWPKG [BIN@ADDR...] [--out FWPKG]\n\n"
+		"  ws63flash build LOADERBOOT [BIN@ADDR...] [--out FWPKG]\n"
+		"  ws63flash inject FWPKG [BIN@ADDR...] [--out FWPKG]\n\n"
 		"Options:\n"
-		"  -b, --build          build an fwpkg from binaries\n"
-		"  -i, --inject         append binaries to an existing fwpkg\n"
 		"  -o, --out FILE       output file (default: stdout; '-' is stdout)\n"
 		"  -h, --help           show this help\n"
 		"      --version        show version\n\n"
@@ -86,46 +84,46 @@ static int name_already_used(const struct fwpkg_bin_info *bins, size_t count,
 static int prepare_addition(char *argument, struct add_file *out)
 {
 	char *sep;
-	uint64_t size64;
+	uint64_t size64 = 0;
 	uint64_t aligned;
 	int ret;
 
 	sep = strchr(argument, '@');
 	if (!sep || sep == argument || sep[1] == '\0') {
 		fprintf(stderr,
-			"ws63fwpkg: '%s' requires the form BIN@ADDRESS\n",
+			"ws63flash: '%s' requires the form BIN@ADDRESS\n",
 			argument);
 		return -1;
 	}
 	*sep = '\0';
 	if (parse_hex_u32(sep + 1, &out->addr) != 0) {
-		fprintf(stderr, "ws63fwpkg: invalid flash address '%s'\n", sep + 1);
+		fprintf(stderr, "ws63flash: invalid flash address '%s'\n", sep + 1);
 		return -1;
 	}
 	ret = ws63_file_size(argument, &size64);
 	if (ret != 0) {
-		fprintf(stderr, "ws63fwpkg: cannot stat '%s': %s\n", argument,
+		fprintf(stderr, "ws63flash: cannot stat '%s': %s\n", argument,
 			strerror(-ret));
 		return -1;
 	}
 	if (size64 == 0 || size64 > UINT32_MAX) {
 		fprintf(stderr,
-			"ws63fwpkg: image '%s' must be between 1 byte and 4 GiB\n",
+			"ws63flash: image '%s' must be between 1 byte and 4 GiB\n",
 			argument);
 		return -1;
 	}
 	aligned = ws63_align_up_u64(size64, WS63_FLASH_ERASE_ALIGN);
 	if (aligned == UINT64_MAX || aligned > UINT32_MAX) {
-		fprintf(stderr, "ws63fwpkg: erase range for '%s' overflows\n", argument);
+		fprintf(stderr, "ws63flash: erase range for '%s' overflows\n", argument);
 		return -1;
 	}
 	if (fwpkg_check_flash_range(out->addr, (uint32_t)aligned) != 0) {
-		fprintf(stderr, "ws63fwpkg: flash range for '%s' wraps 32-bit space\n",
+		fprintf(stderr, "ws63flash: flash range for '%s' wraps 32-bit space\n",
 			argument);
 		return -1;
 	}
 	if (set_image_name(out->name, argument) != 0) {
-		fprintf(stderr, "ws63fwpkg: invalid image file name\n");
+		fprintf(stderr, "ws63flash: invalid image file name\n");
 		return -1;
 	}
 	out->path = argument;
@@ -172,7 +170,7 @@ static int open_output(const char *out_path, int is_stdout,
 	*out_stream = fopen(out_path, "wb");
 	*close_output = 1;
 	if (!*out_stream) {
-		fprintf(stderr, "ws63fwpkg: cannot open output '%s': %s\n",
+		fprintf(stderr, "ws63flash: cannot open output '%s': %s\n",
 			out_path, strerror(errno));
 		return -1;
 	}
@@ -182,13 +180,13 @@ static int open_output(const char *out_path, int is_stdout,
 static int finish_output(FILE *out, int close_output, const char *out_path)
 {
 	if (fflush(out) != 0) {
-		fprintf(stderr, "ws63fwpkg: output write failed\n");
+		fprintf(stderr, "ws63flash: output write failed\n");
 		if (close_output)
 			fclose(out);
 		return -1;
 	}
 	if (close_output && fclose(out) != 0) {
-		fprintf(stderr, "ws63fwpkg: cannot close '%s'\n", out_path);
+		fprintf(stderr, "ws63flash: cannot close '%s'\n", out_path);
 		return -1;
 	}
 	return 0;
@@ -202,17 +200,17 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 	struct fwpkg_header header;
 	FILE *out = NULL;
 	uint64_t cursor;
-	uint64_t size64;
+	uint64_t size64 = 0;
 	size_t i;
 	int close_output = 0;
 	int result = -1;
 
 	if (arg_count < 1) {
-		fprintf(stderr, "ws63fwpkg: --build requires LOADERBOOT\n");
+		fprintf(stderr, "ws63flash: build requires LOADERBOOT\n");
 		return -1;
 	}
 	if (arg_count > MAX_PARTITION_CNT) {
-		fprintf(stderr, "ws63fwpkg: too many images (maximum %u)\n",
+		fprintf(stderr, "ws63flash: too many images (maximum %u)\n",
 			(unsigned)MAX_PARTITION_CNT);
 		return -1;
 	}
@@ -220,7 +218,7 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 	prepared = (struct add_file *)calloc((size_t)arg_count,
 					     sizeof(*prepared));
 	if (!bins || !prepared) {
-		fprintf(stderr, "ws63fwpkg: out of memory\n");
+		fprintf(stderr, "ws63flash: out of memory\n");
 		goto cleanup;
 	}
 
@@ -237,13 +235,13 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 		if (i == 0) {
 			int ret = ws63_file_size(path, &size64);
 			if (ret != 0) {
-				fprintf(stderr, "ws63fwpkg: cannot stat '%s': %s\n",
+				fprintf(stderr, "ws63flash: cannot stat '%s': %s\n",
 					path, strerror(-ret));
 				goto cleanup;
 			}
 			if (size64 == 0 || size64 > UINT32_MAX) {
 				fprintf(stderr,
-					"ws63fwpkg: loader image '%s' has invalid size\n",
+					"ws63flash: loader image '%s' has invalid size\n",
 					path);
 				goto cleanup;
 			}
@@ -251,7 +249,7 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 			prepared[i].length = (uint32_t)size64;
 			prepared[i].burn_size = (uint32_t)size64;
 			if (set_image_name(prepared[i].name, path) != 0) {
-				fprintf(stderr, "ws63fwpkg: invalid loader file name\n");
+				fprintf(stderr, "ws63flash: invalid loader file name\n");
 				goto cleanup;
 			}
 			burn_size = (uint32_t)size64;
@@ -263,12 +261,12 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 		}
 		if (name_already_used(bins, i, prepared, i,
 				      prepared[i].name)) {
-			fprintf(stderr, "ws63fwpkg: duplicate image name '%s'\n",
+			fprintf(stderr, "ws63flash: duplicate image name '%s'\n",
 				prepared[i].name);
 			goto cleanup;
 		}
 		if (cursor > UINT32_MAX - prepared[i].length) {
-			fprintf(stderr, "ws63fwpkg: package exceeds 4 GiB\n");
+			fprintf(stderr, "ws63flash: package exceeds 4 GiB\n");
 			goto cleanup;
 		}
 		memset(&bins[i], 0, sizeof(bins[i]));
@@ -286,7 +284,7 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 		for (i = 0; i < (size_t)arg_count; ++i) {
 			if (path_equals(out_path, prepared[i].path)) {
 				fprintf(stderr,
-					"ws63fwpkg: output must differ from every input file\n");
+					"ws63flash: output must differ from every input file\n");
 				goto cleanup;
 			}
 		}
@@ -295,14 +293,14 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 		goto cleanup;
 
 	if (write_table(out, header, bins, (size_t)arg_count) != 0) {
-		fprintf(stderr, "ws63fwpkg: failed to write fwpkg table\n");
+		fprintf(stderr, "ws63flash: failed to write fwpkg table\n");
 		goto cleanup;
 	}
 	for (i = 0; i < (size_t)arg_count; ++i) {
 		FILE *in = fopen(prepared[i].path, "rb");
 		int ret;
 		if (!in) {
-			fprintf(stderr, "ws63fwpkg: cannot open '%s': %s\n",
+			fprintf(stderr, "ws63flash: cannot open '%s': %s\n",
 				prepared[i].path, strerror(errno));
 			goto cleanup;
 		}
@@ -310,7 +308,7 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 		fclose(in);
 		if (ret != 0) {
 			fprintf(stderr,
-				"ws63fwpkg: failed to copy complete image '%s'\n",
+				"ws63flash: failed to copy complete image '%s'\n",
 				prepared[i].path);
 			goto cleanup;
 		}
@@ -351,13 +349,13 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 
 	if (arg_count < 2) {
 		fprintf(stderr,
-			"ws63fwpkg: --inject requires FWPKG and at least one BIN@ADDR\n");
+			"ws63flash: inject requires FWPKG and at least one BIN@ADDR\n");
 		return -1;
 	}
 	add_count = (size_t)arg_count - 1u;
 	input = fopen(args[0], "rb");
 	if (!input) {
-		fprintf(stderr, "ws63fwpkg: cannot open fwpkg '%s': %s\n",
+		fprintf(stderr, "ws63flash: cannot open fwpkg '%s': %s\n",
 			args[0], strerror(errno));
 		return -1;
 	}
@@ -377,7 +375,7 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 	}
 	new_count = (size_t)header.cnt + add_count;
 	if (new_count > MAX_PARTITION_CNT) {
-		fprintf(stderr, "ws63fwpkg: resulting image count exceeds %u\n",
+		fprintf(stderr, "ws63flash: resulting image count exceeds %u\n",
 			(unsigned)MAX_PARTITION_CNT);
 		goto cleanup;
 	}
@@ -385,21 +383,21 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 		goto cleanup;
 	old_size64 = (uint64_t)ws63_ftell64(input);
 	if ((int64_t)old_size64 < 0 || old_size64 > UINT32_MAX) {
-		fprintf(stderr, "ws63fwpkg: invalid input file size\n");
+		fprintf(stderr, "ws63flash: invalid input file size\n");
 		goto cleanup;
 	}
 
 	adds = (struct add_file *)calloc(add_count, sizeof(*adds));
 	new_bins = (struct fwpkg_bin_info *)calloc(new_count, sizeof(*new_bins));
 	if (!adds || !new_bins) {
-		fprintf(stderr, "ws63fwpkg: out of memory\n");
+		fprintf(stderr, "ws63flash: out of memory\n");
 		goto cleanup;
 	}
 	for (i = 0; i < add_count; ++i) {
 		if (prepare_addition(args[i + 1], &adds[i]) != 0)
 			goto cleanup;
 		if (name_already_used(old_bins, header.cnt, adds, i, adds[i].name)) {
-			fprintf(stderr, "ws63fwpkg: duplicate image name '%s'\n",
+			fprintf(stderr, "ws63flash: duplicate image name '%s'\n",
 				adds[i].name);
 			goto cleanup;
 		}
@@ -412,7 +410,7 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 	for (i = 0; i < (size_t)header.cnt; ++i) {
 		if ((uint64_t)old_bins[i].offset + shift64 > UINT32_MAX ||
 		    cursor > UINT32_MAX) {
-			fprintf(stderr, "ws63fwpkg: injected package exceeds 4 GiB\n");
+			fprintf(stderr, "ws63flash: injected package exceeds 4 GiB\n");
 			goto cleanup;
 		}
 		new_bins[i] = old_bins[i];
@@ -421,7 +419,7 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 	for (i = 0; i < add_count; ++i) {
 		size_t index = (size_t)header.cnt + i;
 		if (cursor > UINT32_MAX - adds[i].length) {
-			fprintf(stderr, "ws63fwpkg: injected package exceeds 4 GiB\n");
+			fprintf(stderr, "ws63flash: injected package exceeds 4 GiB\n");
 			goto cleanup;
 		}
 		memset(&new_bins[index], 0, sizeof(new_bins[index]));
@@ -434,7 +432,7 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 		cursor += adds[i].length;
 	}
 	if (cursor > UINT32_MAX) {
-		fprintf(stderr, "ws63fwpkg: injected package exceeds 4 GiB\n");
+		fprintf(stderr, "ws63flash: injected package exceeds 4 GiB\n");
 		goto cleanup;
 	}
 	header.cnt = (uint16_t)new_count;
@@ -443,13 +441,13 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 	if (!out_is_stdout) {
 		if (path_equals(out_path, args[0])) {
 			fprintf(stderr,
-				"ws63fwpkg: refusing to overwrite the input fwpkg in place\n");
+				"ws63flash: refusing to overwrite the input fwpkg in place\n");
 			goto cleanup;
 		}
 		for (i = 0; i < add_count; ++i) {
 			if (path_equals(out_path, adds[i].path)) {
 				fprintf(stderr,
-					"ws63fwpkg: output must differ from every input file\n");
+					"ws63flash: output must differ from every input file\n");
 				goto cleanup;
 			}
 		}
@@ -458,19 +456,19 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 		goto cleanup;
 
 	if (write_table(out, header, new_bins, new_count) != 0) {
-		fprintf(stderr, "ws63fwpkg: failed to write new fwpkg table\n");
+		fprintf(stderr, "ws63flash: failed to write new fwpkg table\n");
 		goto cleanup;
 	}
 	if (ws63_copy_exact(input, out, old_payload_start,
 			    old_size64 - old_payload_start) != 0) {
-		fprintf(stderr, "ws63fwpkg: failed to copy original payload area\n");
+		fprintf(stderr, "ws63flash: failed to copy original payload area\n");
 		goto cleanup;
 	}
 	for (i = 0; i < add_count; ++i) {
 		FILE *in = fopen(adds[i].path, "rb");
 		int ret;
 		if (!in) {
-			fprintf(stderr, "ws63fwpkg: cannot open '%s': %s\n",
+			fprintf(stderr, "ws63flash: cannot open '%s': %s\n",
 				adds[i].path, strerror(errno));
 			goto cleanup;
 		}
@@ -478,7 +476,7 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 		fclose(in);
 		if (ret != 0) {
 			fprintf(stderr,
-				"ws63fwpkg: failed to copy complete image '%s'\n",
+				"ws63flash: failed to copy complete image '%s'\n",
 				adds[i].path);
 			goto cleanup;
 		}
@@ -501,9 +499,9 @@ cleanup:
 	return result;
 }
 
-int main(int argc, char **argv)
+int fwpkg_main(int argc, char **argv)
 {
-	char verb = 0;
+	const char verb = argv[0][0];
 	const char *out_path = NULL;
 	char **positionals;
 	int pos_count = 0;
@@ -512,7 +510,7 @@ int main(int argc, char **argv)
 	ws63_binary_stdio();
 	positionals = (char **)calloc((size_t)argc, sizeof(*positionals));
 	if (!positionals) {
-		fprintf(stderr, "ws63fwpkg: out of memory\n");
+		fprintf(stderr, "ws63flash: out of memory\n");
 		return 1;
 	}
 
@@ -525,31 +523,13 @@ int main(int argc, char **argv)
 			return 0;
 		}
 		if (strcmp(arg, "--version") == 0) {
-			printf("ws63fwpkg %s\n", WS63_VERSION);
+			printf("ws63flash %s\n", WS63_VERSION);
 			free(positionals);
 			return 0;
 		}
-		if (strcmp(arg, "--build") == 0 || strcmp(arg, "-b") == 0) {
-			if (verb) {
-				fprintf(stderr, "ws63fwpkg: choose only one action\n");
-				free(positionals);
-				return 1;
-			}
-			verb = 'b';
-			continue;
-		}
-		if (strcmp(arg, "--inject") == 0 || strcmp(arg, "-i") == 0) {
-			if (verb) {
-				fprintf(stderr, "ws63fwpkg: choose only one action\n");
-				free(positionals);
-				return 1;
-			}
-			verb = 'i';
-			continue;
-		}
 		if (strcmp(arg, "--out") == 0 || strcmp(arg, "-o") == 0) {
 			if (i + 1 >= argc) {
-				fprintf(stderr, "ws63fwpkg: %s requires a file name\n", arg);
+				fprintf(stderr, "ws63flash: %s requires a file name\n", arg);
 				free(positionals);
 				return 1;
 			}
@@ -559,7 +539,7 @@ int main(int argc, char **argv)
 		if (strncmp(arg, "--out=", 6) == 0) {
 			out_path = arg + 6;
 			if (!*out_path) {
-				fprintf(stderr, "ws63fwpkg: empty output file name\n");
+				fprintf(stderr, "ws63flash: empty output file name\n");
 				free(positionals);
 				return 1;
 			}
@@ -571,7 +551,7 @@ int main(int argc, char **argv)
 			break;
 		}
 		if (arg[0] == '-' && arg[1] != '\0') {
-			fprintf(stderr, "ws63fwpkg: unknown option '%s'\n", arg);
+			fprintf(stderr, "ws63flash: unknown option '%s'\n", arg);
 			usage(stderr);
 			free(positionals);
 			return 1;
@@ -579,11 +559,6 @@ int main(int argc, char **argv)
 		positionals[pos_count++] = arg;
 	}
 
-	if (!verb) {
-		usage(stderr);
-		free(positionals);
-		return 1;
-	}
 	{
 		int out_is_stdout = !out_path || strcmp(out_path, "-") == 0;
 		const char *effective_out = out_is_stdout ? "-" : out_path;

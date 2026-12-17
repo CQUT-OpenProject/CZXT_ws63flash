@@ -17,8 +17,8 @@
 static void usage(FILE *out)
 {
 	fprintf(out,
-		"Usage: ws63sign [OPTIONS] INPUT\n"
-		"Sign a WS63 machine-code binary and prepend the 0x300-byte header.\n\n"
+		"Usage: ws63flash sign [OPTIONS] INPUT\n"
+		"Experimental metadata header only. No vendor ECC signature.\n\n"
 		"  -o, --out FILE    output file (default: a.signed; '-' means stdout)\n"
 		"  -h, --help        show this help\n"
 		"      --version     show version\n\n"
@@ -31,7 +31,7 @@ static int parse_out_option(const char *arg, const char **out_path,
 	const char *value;
 	if (strcmp(arg, "-o") == 0 || strcmp(arg, "--out") == 0) {
 		if (*index + 1 >= argc) {
-			fprintf(stderr, "ws63sign: %s requires a file name\n", arg);
+			fprintf(stderr, "ws63flash sign: %s requires a file name\n", arg);
 			return -1;
 		}
 		value = argv[++(*index)];
@@ -39,14 +39,14 @@ static int parse_out_option(const char *arg, const char **out_path,
 		value = arg + 6; /* --out=FILE */
 	}
 	if (!*value) {
-		fprintf(stderr, "ws63sign: empty output file name\n");
+		fprintf(stderr, "ws63flash sign: empty output file name\n");
 		return -1;
 	}
 	*out_path = value;
 	return 0;
 }
 
-int main(int argc, char **argv)
+int sign_main(int argc, char **argv)
 {
 	const char *in_path = NULL;
 	const char *out_path = NULL;
@@ -71,7 +71,7 @@ int main(int argc, char **argv)
 			return 0;
 		}
 		if (strcmp(arg, "--version") == 0) {
-			printf("ws63sign %s\n", WS63_VERSION);
+			printf("ws63flash %s\n", WS63_VERSION);
 			return 0;
 		}
 		if (strcmp(arg, "-o") == 0 || strcmp(arg, "--out") == 0 ||
@@ -82,27 +82,27 @@ int main(int argc, char **argv)
 		}
 		if (strcmp(arg, "--") == 0) {
 			if (++i >= argc) {
-				fprintf(stderr, "ws63sign: missing input file\n");
+				fprintf(stderr, "ws63flash sign: missing input file\n");
 				return 1;
 			}
 			if (in_path) {
-				fprintf(stderr, "ws63sign: multiple input files\n");
+				fprintf(stderr, "ws63flash sign: multiple input files\n");
 				return 1;
 			}
 			in_path = argv[i];
 			if (++i != argc) {
-				fprintf(stderr, "ws63sign: too many input files\n");
+				fprintf(stderr, "ws63flash sign: too many input files\n");
 				return 1;
 			}
 			break;
 		}
 		if (arg[0] == '-' && arg[1] != '\0') {
-			fprintf(stderr, "ws63sign: unknown option '%s'\n", arg);
+			fprintf(stderr, "ws63flash sign: unknown option '%s'\n", arg);
 			usage(stderr);
 			return 1;
 		}
 		if (in_path) {
-			fprintf(stderr, "ws63sign: multiple input files\n");
+			fprintf(stderr, "ws63flash sign: multiple input files\n");
 			return 1;
 		}
 		in_path = arg;
@@ -121,7 +121,7 @@ int main(int argc, char **argv)
 	} else {
 		in = fopen(in_path, "rb");
 		if (!in) {
-			fprintf(stderr, "ws63sign: cannot open input '%s': %s\n",
+			fprintf(stderr, "ws63flash sign: cannot open input '%s': %s\n",
 				in_path, strerror(errno));
 			return 1;
 		}
@@ -133,68 +133,68 @@ int main(int argc, char **argv)
 	} else {
 		if (ws63_same_file(in_path, out_path)) {
 			fprintf(stderr,
-				"ws63sign: refusing to overwrite the input file in place\n");
+				"ws63flash sign: refusing to overwrite the input file in place\n");
 			goto cleanup;
 		}
 		work_out = fopen(out_path, "wb");
 	}
 	if (!work_out) {
-		fprintf(stderr, "ws63sign: cannot open output '%s': %s\n",
+		fprintf(stderr, "ws63flash sign: cannot open output '%s': %s\n",
 			display_out, strerror(errno));
 		goto cleanup;
 	}
 
 	ws63sign_init(&ctx);
 	if (ws63_fwrite_all(ctx.buf, sizeof(ctx.buf), work_out) != 0) {
-		fprintf(stderr, "ws63sign: write failed\n");
+		fprintf(stderr, "ws63flash sign: write failed\n");
 		goto cleanup;
 	}
 	while ((got = fread(buffer, 1, sizeof(buffer), in)) > 0) {
 		if (ws63sign_feed(&ctx, buffer, got) != 0) {
-			fprintf(stderr, "ws63sign: input is too large\n");
+			fprintf(stderr, "ws63flash sign: input is too large\n");
 			goto cleanup;
 		}
 		if (ws63_fwrite_all(buffer, got, work_out) != 0) {
-			fprintf(stderr, "ws63sign: write failed\n");
+			fprintf(stderr, "ws63flash sign: write failed\n");
 			goto cleanup;
 		}
 	}
 	if (ferror(in)) {
-		fprintf(stderr, "ws63sign: read failed\n");
+		fprintf(stderr, "ws63flash sign: read failed\n");
 		goto cleanup;
 	}
 	if (ws63sign_finalize(&ctx, &padding) != 0) {
-		fprintf(stderr, "ws63sign: input is too large\n");
+		fprintf(stderr, "ws63flash sign: input is too large\n");
 		goto cleanup;
 	}
 	if (padding != 0 && ws63_fwrite_all(zeros, padding, work_out) != 0) {
-		fprintf(stderr, "ws63sign: write failed\n");
+		fprintf(stderr, "ws63flash sign: write failed\n");
 		goto cleanup;
 	}
 	if (ws63_fseek64(work_out, 0, SEEK_SET) != 0 ||
 	    ws63_fwrite_all(ctx.buf, sizeof(ctx.buf), work_out) != 0) {
-		fprintf(stderr, "ws63sign: cannot finalize output header\n");
+		fprintf(stderr, "ws63flash sign: cannot finalize output header\n");
 		goto cleanup;
 	}
 
 	if (final_out) {
 		if (fflush(work_out) != 0 ||
 		    ws63_fseek64(work_out, 0, SEEK_SET) != 0) {
-			fprintf(stderr, "ws63sign: cannot rewind temporary output\n");
+			fprintf(stderr, "ws63flash sign: cannot rewind temporary output\n");
 			goto cleanup;
 		}
 		while ((got = fread(buffer, 1, sizeof(buffer), work_out)) > 0) {
 			if (ws63_fwrite_all(buffer, got, final_out) != 0) {
-				fprintf(stderr, "ws63sign: stdout write failed\n");
+				fprintf(stderr, "ws63flash sign: stdout write failed\n");
 				goto cleanup;
 			}
 		}
 		if (ferror(work_out) || fflush(final_out) != 0) {
-			fprintf(stderr, "ws63sign: output write failed\n");
+			fprintf(stderr, "ws63flash sign: output write failed\n");
 			goto cleanup;
 		}
 	} else if (fflush(work_out) != 0) {
-		fprintf(stderr, "ws63sign: output write failed\n");
+		fprintf(stderr, "ws63flash sign: output write failed\n");
 		goto cleanup;
 	}
 
@@ -202,7 +202,7 @@ int main(int argc, char **argv)
 
 cleanup:
 	if (work_out && fclose(work_out) != 0 && result == 0) {
-		fprintf(stderr, "ws63sign: closing output failed\n");
+		fprintf(stderr, "ws63flash sign: closing output failed\n");
 		result = 1;
 	}
 	if (in && in != stdin)

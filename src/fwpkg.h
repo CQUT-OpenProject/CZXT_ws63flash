@@ -242,6 +242,12 @@ static inline struct fwpkg_bin_info *fwpkg_read_bin_infos(FILE *f,
 				bin->name);
 			goto fail;
 		}
+		for (int j = 0; j < i; j++) {
+			if (strcmp(bins[j].name, bin->name) == 0) {
+				fprintf(stderr, "Duplicate image name: %s\n", bin->name);
+				goto fail;
+			}
+		}
 		/* Validate the entire table before any image can be written. */
 		if (bin->type_2 == 1) {
 			uint32_t erase_size;

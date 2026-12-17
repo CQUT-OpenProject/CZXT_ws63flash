@@ -131,7 +131,7 @@ static inline int ymodem_xfer(ws63_port_t *port, FILE *f, const char *fn,
 		last_blk = 1024u;
 
 	if (verbose)
-		printf("< ");
+		fprintf(stderr, "< ");
 	deadline = ws63_deadline_after_ms(ws63_now_ms(), YMODEM_C_TIMEOUT_MS);
 	for (;;) {
 		if (ws63_now_ms() >= deadline) {
@@ -144,14 +144,14 @@ static inline int ymodem_xfer(ws63_port_t *port, FILE *f, const char *fn,
 		if (ret > 0 && cc == YMODEM_C)
 			break;
 		if (verbose && ret > 0 && isprint(cc))
-			fputc(cc, stdout);
+			fputc(cc, stderr);
 	}
 	if (verbose)
-		printf("\n");
+		fprintf(stderr, "\n");
 
-	printf("Xfer %s (0x%llx B, %llu BLK) 0%%", fn,
+	fprintf(stderr, "Xfer %s (0x%llx B, %llu BLK) 0%%", fn,
 	       (unsigned long long)len, (unsigned long long)total_blk);
-	fflush(stdout);
+	fflush(stderr);
 
 	/* Block 0: file name, NUL, hex size in the remaining 128 bytes. */
 	memset(blkbuf, 0, sizeof(blkbuf));
@@ -195,10 +195,10 @@ static inline int ymodem_xfer(ws63_port_t *port, FILE *f, const char *fn,
 			return ret;
 		}
 		wrote_bytes += rlen;
-		printf("\rXfer %s (0x%llx B, %llu BLK) %llu%%", fn,
+		fprintf(stderr, "\rXfer %s (0x%llx B, %llu BLK) %llu%%", fn,
 		       (unsigned long long)len, (unsigned long long)total_blk,
 		       (unsigned long long)((uint64_t)wrote_bytes * 100u / len));
-		fflush(stdout);
+		fflush(stderr);
 		++i_blk;
 	}
 
@@ -233,7 +233,7 @@ static inline int ymodem_xfer(ws63_port_t *port, FILE *f, const char *fn,
 	if (ret < 0)
 		return ret;
 
-	putchar('\n');
+	fputc('\n', stderr);
 	return 0;
 }
 

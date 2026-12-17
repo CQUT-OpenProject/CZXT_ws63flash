@@ -23,25 +23,20 @@ add_library(ws63core STATIC
 target_include_directories(ws63core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_executable(ws63flash
-  src/ws63flash.c
+  src/ws63flash.c src/ws63sign.c src/ws63fwpkg.c src/inspect.c
   src/blob/ws63_loaderboot_signed.c
 )
 target_link_libraries(ws63flash PRIVATE ws63core)
+if(APPLE)
+  target_link_libraries(ws63flash PRIVATE "-framework IOKit" "-framework CoreFoundation")
+elseif(WIN32)
+  target_link_libraries(ws63flash PRIVATE setupapi advapi32)
+endif()
 
-add_executable(ws63fwpkg src/ws63fwpkg.c)
-target_include_directories(ws63fwpkg PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-
-add_executable(ws63sign
-  src/ws63sign.c
-  src/sha256_min.c
-)
-target_include_directories(ws63sign PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-
-install(TARGETS ws63flash ws63fwpkg ws63sign RUNTIME DESTINATION bin)
-
+install(TARGETS ws63flash RUNTIME DESTINATION bin)
 install(FILES LICENSE DESTINATION share/doc/ws63flash)
 if(UNIX)
-  install(FILES man/ws63flash.1 man/ws63fwpkg.1 man/ws63sign.1 DESTINATION share/man/man1)
+  install(FILES man/ws63flash.1 DESTINATION share/man/man1)
 endif()
 
 include(CTest)
@@ -51,8 +46,7 @@ if(BUILD_TESTING)
   add_test(NAME core COMMAND test_core)
   add_test(NAME cli
     COMMAND ${CMAKE_COMMAND}
-      -DWS63FWPKG=$<TARGET_FILE:ws63fwpkg>
-      -DWS63SIGN=$<TARGET_FILE:ws63sign>
+      -DWS63FLASH=$<TARGET_FILE:ws63flash>
       -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli-test
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.cmake)
 endif()
