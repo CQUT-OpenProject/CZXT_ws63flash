@@ -104,6 +104,13 @@ int uart_write_all(ws63_port_t *port, const void *buf, size_t len)
 			uint8_t ack = ACK;
 			ymodem_header_count++;
 			rx_push(&ack, 1);
+			/* A bootloader ACK may immediately follow the YMODEM ACK. */
+			{
+				uint8_t frame[12], ok[] = { 0x5a, 0xa5 };
+				size_t n = ws63_encode_frame(frame, sizeof(frame),
+							    WS63_ACK_TYPE, ok, sizeof(ok));
+				rx_push(frame, n);
+			}
 		} else {
 			char expected_size[32];
 			snprintf(expected_size, sizeof(expected_size), "0x%llx",
@@ -169,17 +176,24 @@ static int test_crc_and_frame(void)
 	raw[7] ^= 1;
 	CHECK(ws63_decode_frame(raw, n, &frame) != 0);
 
-	/* Fixed bytes from the official handshake frame (Channel.h layout). */
+	/* BurnTool.exe 0x47ACDA, and whole erase reconstructed from
+	 * 0x4E37D0 / 0x4161BC with an independently calculated CRC. */
 	{
-		struct cmddef handshake = WS63E_FLASHINFO[CMD_HANDSHAKE];
-		n = ws63_encode_frame(raw, sizeof(raw), handshake.cmd,
-				      handshake.dat, handshake.len);
-		CHECK(n == 18);
-		CHECK(raw[4] == 0x12 && raw[5] == 0x00);
-		CHECK(raw[6] == 0xf0 && raw[7] == 0x0f);
-		CHECK(raw[8] == 0x00 && raw[9] == 0xc2 && raw[10] == 0x01 &&
-		      raw[11] == 0x00);
-		CHECK(raw[16] == 0xe0 && raw[17] == 0x64);
+		static const uint8_t hello[] = {
+			0xef, 0xbe, 0xad, 0xde, 0x12, 0, 0xf0, 0x0f,
+			0, 0xc2, 1, 0, 8, 1, 0, 0, 0xe0, 0x64
+		};
+		static const uint8_t erase[] = {
+			0xef, 0xbe, 0xad, 0xde, 0x18, 0, 0xd2, 0x2d,
+			0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff,
+			0, 0xff, 0xa2, 0xe6
+		};
+		const struct cmddef *cmd = &WS63E_FLASHINFO[CMD_HANDSHAKE];
+		n = ws63_encode_frame(raw, sizeof(raw), cmd->cmd, cmd->dat, cmd->len);
+		CHECK(n == sizeof(hello) && memcmp(raw, hello, n) == 0);
+		cmd = &WS63E_FLASHINFO[CMD_DOWNLOADI];
+		n = ws63_encode_frame(raw, sizeof(raw), cmd->cmd, cmd->dat, cmd->len);
+		CHECK(n == sizeof(erase) && memcmp(raw, erase, n) == 0);
 	}
 	return 0;
 }
@@ -348,6 +362,7 @@ static int test_ymodem(void)
 	ret = ymodem_xfer(&port, f, "test.bin", ymodem_expected_len, 0);
 	fclose(f);
 	CHECK(ret == 0);
+	CHECK(ws63_wait_ack(&port, 0, 100u) == 0);
 	CHECK(ymodem_header_count == 2);
 	CHECK(ymodem_data_blocks == 3);
 	CHECK(ymodem_got_len == 3072); /* padded YMODEM payload blocks */
