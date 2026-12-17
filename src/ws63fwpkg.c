@@ -525,7 +525,7 @@ int main(int argc, char **argv)
 			return 0;
 		}
 		if (strcmp(arg, "--version") == 0) {
-			printf("ws63fwpkg %s\n", PACKAGE_VERSION);
+			printf("ws63fwpkg %s\n", WS63_VERSION);
 			free(positionals);
 			return 0;
 		}

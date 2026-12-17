@@ -71,7 +71,7 @@ int main(int argc, char **argv)
 			return 0;
 		}
 		if (strcmp(arg, "--version") == 0) {
-			printf("ws63sign %s\n", PACKAGE_VERSION);
+			printf("ws63sign %s\n", WS63_VERSION);
 			return 0;
 		}
 		if (strcmp(arg, "-o") == 0 || strcmp(arg, "--out") == 0 ||

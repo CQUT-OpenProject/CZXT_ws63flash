@@ -14,23 +14,6 @@
 #ifndef WS63_COMPAT_H
 #define WS63_COMPAT_H
 
-#if defined(HAVE_CONFIG_H)
-#include <config.h>
-#endif
-
-#ifndef PACKAGE_NAME
-#define PACKAGE_NAME "ws63flash"
-#endif
-#ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "0.3.1-portable"
-#endif
-#ifndef PACKAGE_STRING
-#define PACKAGE_STRING PACKAGE_NAME " " PACKAGE_VERSION
-#endif
-#ifndef PACKAGE_BUGREPORT
-#define PACKAGE_BUGREPORT "https://github.com/goodspeed34/ws63flash/issues"
-#endif
-
 #include <errno.h>
 #include <limits.h>
 #include <stddef.h>

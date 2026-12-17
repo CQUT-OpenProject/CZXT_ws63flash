@@ -110,7 +110,7 @@ static int parse_cli(int argc, char **argv, struct cli_args *args)
 			exit(0);
 		}
 		if (strcmp(arg, "--version") == 0) {
-			printf("%s\n", PACKAGE_STRING);
+			printf("%s\n", "ws63flash " WS63_VERSION);
 			exit(0);
 		}
 		if (strcmp(arg, "--flash") == 0 || strcmp(arg, "-f") == 0) {

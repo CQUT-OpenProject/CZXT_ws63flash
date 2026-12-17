@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 cmake_policy(SET CMP0091 NEW)
-project(ws63flash VERSION 0.3.1 LANGUAGES C)
+project(ws63flash VERSION 0.4.0 LANGUAGES C)
+
+add_compile_definitions(WS63_VERSION="${PROJECT_VERSION}-dev")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -36,6 +38,11 @@ add_executable(ws63sign
 target_include_directories(ws63sign PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 install(TARGETS ws63flash ws63fwpkg ws63sign RUNTIME DESTINATION bin)
+
+install(FILES LICENSE DESTINATION share/doc/ws63flash)
+if(UNIX)
+  install(FILES man/ws63flash.1 man/ws63fwpkg.1 man/ws63sign.1 DESTINATION share/man/man1)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
