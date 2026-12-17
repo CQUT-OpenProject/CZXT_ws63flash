@@ -2,7 +2,10 @@ cmake_minimum_required(VERSION 3.16)
 cmake_policy(SET CMP0091 NEW)
 project(ws63flash VERSION 0.4.0 LANGUAGES C)
 
-add_compile_definitions(WS63_VERSION="${PROJECT_VERSION}-dev")
+if(DEFINED WS63_RELEASE_TAG AND NOT WS63_RELEASE_TAG STREQUAL "v${PROJECT_VERSION}")
+  message(FATAL_ERROR "Expected tag v${PROJECT_VERSION}, got ${WS63_RELEASE_TAG}")
+endif()
+add_compile_definitions(WS63_VERSION="${PROJECT_VERSION}")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)

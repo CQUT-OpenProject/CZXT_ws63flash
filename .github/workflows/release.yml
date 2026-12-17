@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.asset }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            asset: ws63flash-linux-amd64
+            flags: -DCMAKE_EXE_LINKER_FLAGS=-static
+          - os: ubuntu-24.04-arm
+            asset: ws63flash-linux-arm64
+            flags: -DCMAKE_EXE_LINKER_FLAGS=-static
+          - os: macos-15
+            asset: ws63flash-macos-arm64
+            flags: -DCMAKE_OSX_ARCHITECTURES=arm64
+          - os: windows-2022
+            asset: ws63flash-windows-amd64.exe
+            flags: -A x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure and validate tag
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DWS63_RELEASE_TAG="$GITHUB_REF_NAME" ${{ matrix.flags }}
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --parallel 3 --output-on-failure
+      - name: Stage executable and check release version
+        shell: bash
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          binary=build/ws63flash
+          if [[ "$RUNNER_OS" == Windows ]]; then binary=build/Release/ws63flash.exe; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then file "$binary" | grep 'statically linked'; fi
+          [[ "$("$binary" --version)" == "ws63flash ${GITHUB_REF_NAME#v}" ]]
+          mkdir dist
+          cp "$binary" "dist/$ASSET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ws63flash-*
+          merge-multiple: true
+          path: dist
+      - name: Publish verified artifacts
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(ws63flash-linux-amd64 ws63flash-linux-arm64 ws63flash-macos-arm64 ws63flash-windows-amd64.exe)
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "ws63flash $GITHUB_REF_NAME"
