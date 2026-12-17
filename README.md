@@ -1,0 +1,80 @@
+# ws63flash
+
+[English](README.en.md) | 简体中文
+
+`ws63flash` 是对海思官方 BurnTool 的 WS63 串口烧录流程进行反向实现和可移植化加固的免费软件。本仓库保留原命令行接口，同时修复了擦除大小、ACK/CRC 校验、YMODEM 超时和 Windows 二进制 I/O 等问题。
+
+## 原生构建（推荐）
+
+需要 CMake 3.16+ 和支持 C11 的编译器。Windows 使用 MSVC，Linux/macOS 使用系统 C 编译器：
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Windows 发布构建使用 `/MT` 静态链接 C 运行库，产物不依赖 MSYS2、Qt、`libburn.dll` 或 MSVC 可再发行运行库：
+
+- `ws63flash.exe`
+- `ws63fwpkg.exe`
+- `ws63sign.exe`
+
+仓库仍保留 Autotools 文件以兼容旧构建脚本，但 CMake 是跨平台首选构建方式。
+
+## 使用方法
+
+刷写 fwpkg：
+
+```sh
+ws63flash --flash COM3 path/to/fwpkg
+ws63flash --flash /dev/ttyUSB0 /path/to/fwpkg
+```
+
+使用 921600 波特率：
+
+```sh
+ws63flash -b921600 --flash COM3 path/to/fwpkg
+```
+
+选择性刷写某个镜像（loaderBoot 会自动包含）：
+
+```sh
+ws63flash --flash COM3 path/to/fwpkg ws63-liteos-app-sign.bin
+```
+
+直接写入指定地址，或擦除整片 Flash：
+
+```sh
+ws63flash --write COM3 root_loaderboot_sign.bin ws63-liteos-app-sign.bin@0x230000
+ws63flash --erase COM3
+```
+
+可用选项：`-b`/`--baud`、`--late-baud`、`-v`/`--verbose`、`--help`、`--version`。Windows 下 `COM3` 会自动转换为 `\\.\COM3`。
+
+固件包工具：
+
+```sh
+ws63fwpkg --build LOADERBOOT [BIN@ADDR...] --out out.fwpkg
+ws63fwpkg --inject in.fwpkg BIN@ADDR --out out.fwpkg
+```
+
+## 安全性与准确性修正
+
+- fwpkg 擦除大小使用镜像的 `burn_size`，按官方规则向上对齐到 4 KiB；`0` 表示不擦除，`0xFFFFFFFF` 表示整片擦除。不再错误地按镜像长度 8 KiB 取整。
+- `--write` 没有 `burn_size` 元数据，因此按镜像长度向上对齐到 4 KiB。
+- 所有 SEBOOT 帧都校验魔数、长度、类型反码和 CRC16/XMODEM；ACK 校验结果并处理超时。
+- 每次 `DOWNLOAD` 在擦除完成后等待 ACK，YMODEM 完成后再等待 bootloader 的镜像完成 ACK。
+- YMODEM 在 NAK/超时时重传，写入失败或读取不足会报错，不会无限循环。
+- 所有固件、签名和包文件均使用二进制模式；`--inject` 使用显式小端编解码，而不是直接写入主机内存结构。
+- fwpkg 解析和注入检查表 CRC、偏移/长度越界、地址回绕、重复镜像名和同文件覆盖风险。
+
+## 重要限制
+
+本程序已完成静态核对和离线测试，尚未在实际 WS63/H3863 开发板上验证。首次上板请使用可恢复设备，并保留原厂固件与恢复方式。
+
+`ws63sign` 保留了上游反向实现的行为：生成 0x300 字节元数据头、代码长度、SHA-256 哈希和 16 字节对齐填充，但公钥区、证书区和厂商 ECC 签名区保持为零。它不是使用厂商私钥生成完整安全启动签名的工具；`--write-program` 依赖该行为。安全启动/量产镜像应使用官方签名体系。
+
+## 许可
+
+本项目遵循 GNU GPL v3，详见 [COPYING](COPYING)。

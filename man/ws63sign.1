@@ -1,4 +1,4 @@
-.TH WS63FLASH 1 "April 2026" "0.3.2"
+.TH WS63SIGN 1 "December 2026" "0.3.1-portable"
 .SH NAME
 ws63sign \- machine code signing tool for Hisilicon WS63
 
@@ -9,7 +9,7 @@ ws63sign \- machine code signing tool for Hisilicon WS63
 .SH OPTIONS
 .TP
 .B \-o, --out
-specify the output file (defaults to a.signed)
+specify the output file (defaults to a.signed; '-' is stdout)
 
 .TP
 .B \-?, --help
@@ -19,7 +19,7 @@ give this help list
 .B \--version
 print program version
 
-.SH BUGS
+.SH NOTES\nThis tool creates the metadata/hash header used by the upstream reverse implementation. It does not populate the vendor public key or ECC signature fields.\n\n.SH BUGS
 Report bugs to <gongzl@stu.hebust.edu.cn>.
 
 .SH COPYRIGHT

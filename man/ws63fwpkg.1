@@ -1,9 +1,9 @@
-.TH WS63FLASH 1 "April 2026" "0.3.2"
+.TH WS63FWPKG 1 "December 2026" "0.3.1-portable"
 .SH NAME
 ws63fwpkg \- firmware manipulation tool for Hisilicon WS63
 
 .SH SYNOPSIS
-.B ws63flash
+.B ws63fwpkg
 [\fIOPTION...\fR] --build \fILOADERBOOT\fR [\fIBIN@ADDR...\fR]
 
 .B ws63fwpkg
@@ -12,7 +12,7 @@ ws63fwpkg \- firmware manipulation tool for Hisilicon WS63
 .SH OPTIONS
 .TP
 .B \-o, --out
-specify the output file (defaults to a.signed)
+specify the output file (defaults to stdout; '-' is stdout)
 
 .SH ACTIONS
 .TP

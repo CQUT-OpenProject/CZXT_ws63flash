@@ -55,6 +55,7 @@ test-suite.log
 /_darcs/
 /*.egg-info/
 /build/
+/build-*/
 /distcheck/
 *.dSYN
 

@@ -1,56 +1,33 @@
-name: CIBuild
+name: CI
+
 on: [push, pull_request]
 
 jobs:
-  exe-build:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
+  portable-build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v3
-        with:
-          fetch-depth: 0
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: MSYS
-          update: true
-          install: git autoconf automake groff gcc make zip
-      - name: CI-Build
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package Windows executables
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          autoreconf -fi
-          CC="gcc -static" ./configure
-          make
-          mkdir ws63flash
-          cp src/{ws63flash,ws63fwpkg,ws63sign} ws63flash
-          cp /usr/bin/msys-2.0.dll ws63flash
-      - uses: actions/upload-artifact@v4.4.0
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/Release/ws63flash.exe, build/Release/ws63fwpkg.exe, build/Release/ws63sign.exe dist/
+          Copy-Item README.md, README.en.md, COPYING dist/
+          Compress-Archive -Path dist/* -DestinationPath ws63flash-windows-x64.zip
+      - name: Upload Windows package
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
         with:
-          name: ws63flash-win32-msys
-          path: ws63flash
-  deb-build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-        with:
-          fetch-depth: 0
-      - name: Install Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y git autoconf automake gcc musl musl-tools make checkinstall
-      - name: CI-Build
-        run: |
-          autoreconf -fi
-          CC="musl-gcc -static" ./configure --prefix /usr
-          make
-          echo "ws63flash - flashing utility for Hisilicon WS63" > description-pak
-          checkinstall --default --install=no --fstrans=yes --pkgname=ws63flash --pkgversion="$(cat .version)" --pkglicense=GPLv3 --arch=amd64 --pkgsource='https://codeberg.org/goodspeed/ws63flash' --maintainer='gongzl@stu.hebust.edu.cn' -D
-          cp src/ws63flash ws63flash-static
-          cp src/ws63sign  ws63sign-static
-          cp src/ws63fwpkg ws63fwpkg-static
-      - uses: actions/upload-artifact@v4.4.0
-        with:
-          name: ws63flash-linux-musl-amd64
-          path: |
-            *-static
-            *.deb
+          name: ws63flash-windows-x64
+          path: ws63flash-windows-x64.zip
