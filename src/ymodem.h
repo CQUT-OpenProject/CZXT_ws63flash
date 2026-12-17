@@ -1,37 +1,14 @@
-/*
-  ymodem.h - X/Y Modem Implimentation for Image Xfer
-  Copyright (C) 2024-2025  Gong Zhile
+#ifndef WS63_YMODEM_H
+#define WS63_YMODEM_H
 
-  This program is free software: you can redistribute it and/or modify
-  it under the terms of the GNU General Public License as published by
-  the Free Software Foundation, either version 3 of the License, or
-  (at your option) any later version.
-
-  This program is distributed in the hope that it will be useful,
-  but WITHOUT ANY WARRANTY; without even the implied warranty of
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-  GNU General Public License for more details.
-
-  You should have received a copy of the GNU General Public License
-  along with this program.  If not, see <https://www.gnu.org/licenses/>.
-*/
-
-#ifndef _YMODEM_H_
-#define _YMODEM_H_
-
-#include "config.h"
+#include "compat.h"
+#include "serial.h"
 
 #include <ctype.h>
-#include <endian.h>
 #include <errno.h>
 #include <stdint.h>
-#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <math.h>
-#include <time.h>
 
 static const unsigned short crc16_tbl[256]= {
 	0x0000,0x1021,0x2042,0x3063,0x4084,0x50a5,0x60c6,0x70e7,
@@ -68,222 +45,196 @@ static const unsigned short crc16_tbl[256]= {
 	0x6e17,0x7e36,0x4e55,0x5e74,0x2e93,0x3eb2,0x0ed1,0x1ef0
 };
 
-static inline uint16_t crc16_xmodem(const void *ptr, int len)
+static inline uint16_t crc16_xmodem(const void *ptr, size_t len)
 {
-	int counter;
+	const uint8_t *buf = (const uint8_t *)ptr;
 	uint16_t crc = 0;
-	const unsigned char *buf = (const unsigned char *) ptr;
-	for(counter = 0; counter < len; counter++)
-		crc = (crc<<8) ^
-			crc16_tbl[((crc>>8)
-				   ^ * ((unsigned char *)(buf++)))&0x00FF];
+	size_t counter;
+	for (counter = 0; counter < len; ++counter)
+		crc = (uint16_t)((crc << 8) ^ crc16_tbl[((crc >> 8) ^ buf[counter]) & 0xffu]);
 	return crc;
 }
 
-#define YMODEM_C_TIMEOUT	5
-#define YMODEM_ACK_TIMEOUT	1.5
-#define YMODEM_XMIT_TIMEOUT	10
+#define YMODEM_C_TIMEOUT_MS 5000u
+#define YMODEM_ACK_TIMEOUT_MS 1500u
+#define YMODEM_XMIT_TIMEOUT_MS 10000u
 
-/* Control Characters */
 #define SOH 0x01
 #define STX 0x02
 #define EOT 0x04
 #define ACK 0x06
 #define NAK 0x15
-#define C   'C'
+#define CAN 0x18
+#define YMODEM_C 'C'
 
-static inline int ymodem_wait_ack(int fd)
+static inline int ymodem_wait_ack(ws63_port_t *port, int *timed_out)
 {
-	time_t t0 = time(NULL);
-	char cc;
-	int ret;
+	uint64_t deadline = ws63_deadline_after_ms(ws63_now_ms(), YMODEM_ACK_TIMEOUT_MS);
+	uint8_t cc;
+	*timed_out = 0;
 
-	while (1) {
-		ret = read(fd, &cc, 1);
-
-		if (ret == 0) continue;
-		if (ret < 0) {
-			perror("ymodem_wait_ack");
-			return -errno;
-		}
-
-		if (cc == ACK)
-			return 0;
-
-		if (cc == NAK)
-			return EAGAIN;
-
-		if (difftime(time(NULL), t0) > YMODEM_ACK_TIMEOUT)
-			return EAGAIN;
-	}
-}
-
-static inline int ymodem_blk_xmit(int fd, const uint8_t *blk, size_t len)
-{
-	size_t written = 0;
-	int ret;
-
-	while (written < len) {
-		ret = write(fd, blk + written, len - written);
-		if (ret < 0) {
-			perror("ymodem_blk_xmit");
-			return -errno;
-		}
-		written += ret;
-	}
-
-	/* for (int i = 0; i < len; i++) */
-		/* printf("%02X ", blk[i]); */
-	/* printf("\n"); */
-
-	return 0;
-}
-
-static inline int ymodem_blk_timed_xmit(int fd, const uint8_t *blk, size_t len)
-{
-	time_t t0 = time(NULL);
-	int ret;
-blk_xmit:
-	if (difftime(time(NULL), t0) > YMODEM_XMIT_TIMEOUT) {
-		errno = ETIMEDOUT;
-		perror("ymodem_blk_timed_xmit");
-		return -errno;
-	}
-
-	ret = ymodem_blk_xmit(fd, blk, len);
-	if (ret < 0)
-		return ret;
-
-	ret = ymodem_wait_ack(fd);
-	if (ret < 0)
-		return ret;
-	if (ret > 0)
-		goto blk_xmit;
-
-	return 0;
-}
-
-static inline int
-ymodem_xfer(int fd, FILE *f, const char *fn, size_t len, int verbose)
-{
-        int total_blk = ceil(len/1024.0), i_blk = 0;
-	uint8_t blkbuf[1029], cc, occ;
-	size_t last_blk = (last_blk = len - ((len/1024)*1024)) ? last_blk : 1024;
-	time_t t0 = time(NULL);
-	int ret, pgbk = 0;
-
-	/* Waiting for C */
-	if (verbose) printf("< ");
-	while (1) {
-		ret = read(fd, &cc, 1);
-
-		if (ret < 0) {
-			perror("read");
-			return -errno;
-		}
-
-		if (ret == 0 && difftime(time(NULL), t0) > YMODEM_C_TIMEOUT) {
-			errno = ETIMEDOUT;
-			perror("read");
-			return -errno;
-		}
-
-		if (ret > 0 && cc == C) break;
-
-		if (verbose && isascii(cc) && isprint(cc))
-			printf("%c", (occ = cc));
-		else if (verbose && cc == '\n' && occ != '\n')
-			printf("%c< ", occ = cc);
-	};
-	if (verbose && occ != '\n') printf("\n");
-
-	/* Display current progress */
-	pgbk = 2;		/* "0%" */
-	printf("Xfer %s (0x%zx B, %d BLK) 0%%", fn, len, total_blk);
-	fflush(stdout);
-
-	/* Block 0: File Info */
-
-	memset(blkbuf, 0, sizeof(blkbuf));
-	blkbuf[0] = SOH; blkbuf[1] = 0x00; blkbuf[2] = 0xff;
-
-	strncpy((char *) blkbuf+3, fn, 128);
-
-	snprintf((char *) blkbuf+3+strlen(fn)+ 1,
-		 127 - strlen(fn), "0x%zx", len);
-
-	*((uint16_t *) (blkbuf + 131)) = htobe16(crc16_xmodem(blkbuf+3, 128));
-
-	ret = ymodem_blk_timed_xmit(fd, blkbuf, 128+5);
-	if (ret < 0)
-		return ret;
-
-	i_blk++;
-
-	/* Data Blocks: File Data */
-	size_t wrote_bytes = 0;
-
-	while (i_blk < total_blk+1) {
-		size_t rlen = (i_blk == total_blk) ? last_blk : 1024;
-		memset(blkbuf, 0, sizeof(blkbuf));
-
-		blkbuf[0] = STX;
-		blkbuf[1] = i_blk % 0x100;
-		blkbuf[2] = 0xff - (blkbuf[1]);
-
-		ret = fread(blkbuf+3, 1, rlen, f);
-		if (i_blk < total_blk && ret < 1024) {
-			printf("\nERROR: No data left on file.");
-			fflush(stdout);
-			return EXIT_FAILURE;
-		}
-
-		*((uint16_t *) (blkbuf + 1027)) = \
-			htobe16(crc16_xmodem(blkbuf+3, 1024));
-
-		ret = ymodem_blk_timed_xmit(fd, blkbuf, 1029);
+	while (ws63_now_ms() < deadline) {
+		int ret = uart_read(port, &cc, 1);
 		if (ret < 0)
 			return ret;
-
-		wrote_bytes += rlen;
-
-		for (int i = 0; i < pgbk; i++)
-			putchar('\b');
-		pgbk = printf("%zu%%", wrote_bytes*100/len);
-		fflush(stdout);
-
-		i_blk++;
+		if (ret == 0)
+			continue;
+		if (cc == ACK)
+			return 0;
+		if (cc == NAK)
+			return -EAGAIN;
+		if (cc == CAN)
+			return -ECANCELED;
 	}
+	*timed_out = 1;
+	return -EAGAIN;
+}
 
-	/* EOT */
-
-	char eot = EOT;
-
-eot_xmit:
-	ret = write(fd, &eot, 1);
-	if (ret <= 0) {
-		perror("eot_xmit");
-		return -errno;
+static inline int ymodem_blk_timed_xmit(ws63_port_t *port, const uint8_t *blk, size_t len)
+{
+	uint64_t overall = ws63_deadline_after_ms(ws63_now_ms(), YMODEM_XMIT_TIMEOUT_MS);
+	int ret;
+	for (;;) {
+		int timed_out = 0;
+		if (ws63_now_ms() >= overall)
+			return -ETIMEDOUT;
+		ret = uart_write_all(port, blk, len);
+		if (ret < 0)
+			return ret;
+		ret = ymodem_wait_ack(port, &timed_out);
+		if (ret == 0)
+			return 0;
+		if (ret != -EAGAIN)
+			return ret;
+		if (ws63_now_ms() >= overall)
+			return -ETIMEDOUT;
 	}
+}
 
-	ret = ymodem_wait_ack(fd);
-	if (ret < 0)
-		return ret;
-	if (ret > 0)
-		goto eot_xmit;
+static inline int ymodem_xfer(ws63_port_t *port, FILE *f, const char *fn,
+			      uint64_t len, int verbose)
+{
+	uint8_t blkbuf[1029];
+	uint8_t cc;
+	size_t total_blk, i_blk;
+	size_t last_blk;
+	size_t wrote_bytes = 0;
+	size_t fn_len;
+	uint64_t deadline;
+	int ret;
 
-	/* Block 0: Finish Xmit */
+	if (!port || !f || !fn || len == 0 || len > UINT32_MAX)
+		return -EINVAL;
+	total_blk = (len + 1023u) / 1024u;
+	last_blk = len % 1024u;
+	if (last_blk == 0)
+		last_blk = 1024u;
 
+	if (verbose)
+		printf("< ");
+	deadline = ws63_deadline_after_ms(ws63_now_ms(), YMODEM_C_TIMEOUT_MS);
+	for (;;) {
+		if (ws63_now_ms() >= deadline) {
+			fprintf(stderr, "\nTimed out waiting for YMODEM receiver\n");
+			return -ETIMEDOUT;
+		}
+		ret = uart_read(port, &cc, 1);
+		if (ret < 0)
+			return ret;
+		if (ret > 0 && cc == YMODEM_C)
+			break;
+		if (verbose && ret > 0 && isprint(cc))
+			fputc(cc, stdout);
+	}
+	if (verbose)
+		printf("\n");
+
+	printf("Xfer %s (0x%llx B, %llu BLK) 0%%", fn,
+	       (unsigned long long)len, (unsigned long long)total_blk);
+	fflush(stdout);
+
+	/* Block 0: file name, NUL, hex size in the remaining 128 bytes. */
 	memset(blkbuf, 0, sizeof(blkbuf));
-	blkbuf[0] = SOH; blkbuf[1] = 0x00; blkbuf[2] = 0xff;
-	*((uint16_t *) (blkbuf + 131)) = htobe16(crc16_xmodem(blkbuf+3, 128));
+	blkbuf[0] = SOH;
+	blkbuf[1] = 0x00;
+	blkbuf[2] = 0xff;
+	fn_len = strlen(fn);
+	if (fn_len > 116u)
+		fn_len = 116u;
+	memcpy(blkbuf + 3, fn, fn_len);
+	blkbuf[3 + fn_len] = 0;
+	snprintf((char *)blkbuf + 3 + fn_len + 1u, 128u - fn_len - 1u,
+		 "0x%llx", (unsigned long long)len);
+	ws63_store_be16(blkbuf + 131, crc16_xmodem(blkbuf + 3, 128));
+	ret = ymodem_blk_timed_xmit(port, blkbuf, 133);
+	if (ret < 0) {
+		fprintf(stderr, "\nYMODEM header transfer failed: %s\n", strerror(-ret));
+		return ret;
+	}
 
-	ret = ymodem_blk_timed_xmit(fd, blkbuf, 128+5);
+	i_blk = 1;
+	while (i_blk <= total_blk) {
+		size_t rlen = (i_blk == total_blk) ? last_blk : 1024u;
+		size_t got;
+		memset(blkbuf, 0, sizeof(blkbuf));
+		blkbuf[0] = STX;
+		blkbuf[1] = (uint8_t)(i_blk & 0xffu);
+		blkbuf[2] = (uint8_t)(0xffu - blkbuf[1]);
+
+		got = fread(blkbuf + 3, 1, rlen, f);
+		if (got != rlen) {
+			fprintf(stderr, "\nInput ended early: wanted 0x%llx bytes, got 0x%llx\n",
+				(unsigned long long)rlen, (unsigned long long)got);
+			return -EIO;
+		}
+		ws63_store_be16(blkbuf + 1027, crc16_xmodem(blkbuf + 3, 1024));
+		ret = ymodem_blk_timed_xmit(port, blkbuf, 1029);
+		if (ret < 0) {
+			fprintf(stderr, "\nYMODEM block %llu failed: %s\n",
+				(unsigned long long)i_blk, strerror(-ret));
+			return ret;
+		}
+		wrote_bytes += rlen;
+		printf("\rXfer %s (0x%llx B, %llu BLK) %llu%%", fn,
+		       (unsigned long long)len, (unsigned long long)total_blk,
+		       (unsigned long long)((uint64_t)wrote_bytes * 100u / len));
+		fflush(stdout);
+		++i_blk;
+	}
+
+	/* EOT, retransmitted on NAK/timeout until the receiver acknowledges it. */
+	{
+		uint8_t eot = EOT;
+		uint64_t overall = ws63_deadline_after_ms(ws63_now_ms(), YMODEM_XMIT_TIMEOUT_MS);
+		for (;;) {
+			int timed_out = 0;
+			if (ws63_now_ms() >= overall)
+				return -ETIMEDOUT;
+			ret = uart_write_all(port, &eot, 1);
+			if (ret < 0)
+				return ret;
+			ret = ymodem_wait_ack(port, &timed_out);
+			if (ret == 0)
+				break;
+			if (ret != -EAGAIN)
+				return ret;
+			if (ws63_now_ms() >= overall)
+				return -ETIMEDOUT;
+		}
+	}
+
+	/* Zero-length YMODEM header ends the batch. */
+	memset(blkbuf, 0, sizeof(blkbuf));
+	blkbuf[0] = SOH;
+	blkbuf[1] = 0x00;
+	blkbuf[2] = 0xff;
+	ws63_store_be16(blkbuf + 131, crc16_xmodem(blkbuf + 3, 128));
+	ret = ymodem_blk_timed_xmit(port, blkbuf, 133);
 	if (ret < 0)
 		return ret;
 
 	putchar('\n');
-	return EXIT_SUCCESS;
+	return 0;
 }
 
-#endif /* _YMODEM_H_ */
+#endif /* WS63_YMODEM_H */
