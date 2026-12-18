@@ -85,4 +85,4 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "ws63flash $GITHUB_REF_NAME"
+            --title "ws63flash ${GITHUB_REF_NAME#v}"
