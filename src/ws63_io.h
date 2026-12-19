@@ -2,6 +2,7 @@
 #define WS63_IO_H
 
 #include "compat.h"
+#include "crc16.h"
 #include "serial.h"
 #include "ws63defs.h"
 #include "ymodem.h"

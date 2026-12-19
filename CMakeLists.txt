@@ -20,6 +20,7 @@ else()
 endif()
 
 add_library(ws63core STATIC
+  src/fwpkg.c
   src/serial.c
   src/sha256_min.c
 )
@@ -44,8 +45,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(test_core tests/test_core.c src/sha256_min.c)
+  add_executable(test_core tests/test_core.c)
   target_include_directories(test_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(test_core PRIVATE ws63core)
   add_test(NAME core COMMAND test_core)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
