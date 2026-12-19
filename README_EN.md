@@ -50,6 +50,7 @@ ws63flash write --dry-run loader.bin app.bin@0x230000 --protect 0x0:0x1000
 ```
 
 - Probe defaults to ROM handshake only. Press RST again to resume boot. Only use a trusted --loader as it executes in RAM before reset. Probe sends no flash commands. Timeout (1–3600 seconds, default 15) and retries (0–10, default 0) apply only to ROM handshake timeouts.
+- `flash` and `probe` default to 1,000,000 baud, matching the WS63 profile in BurnTool_H3863; use `-b115200` with an adapter that cannot sustain the faster rate. The handshake still starts at 115200 and switches to the requested rate through the protocol.
 - List includes available USB metadata. Info checks table CRC and hashes each image. Extract accepts plain ASCII alphanumeric names with dots, underscores and hyphens and refuses overwrite.
 - Use --json with list, info, probe and flashing operations. Check exit status and read diagnostics on stderr. Counts reflect image completion ACKs. The verified field stays false.
 - Omit PORT with --dry-run. No serial access occurs. Omitting image names selects all normal flash entries. Check board compatibility and recovery options before writing.
