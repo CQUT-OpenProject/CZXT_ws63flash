@@ -83,7 +83,7 @@ Supply one size and any number of protect lines. Repeat --protect START:LENGTH f
 
 ## Important limitations
 
-Non-destructive hardware validation has been completed on an H3863 board (CH340, `COM3`, RST-only): handshake, loaderBoot RAM upload, YMODEM, 921600 late-baud switching, and reset all passed. Actual Flash erase/write has not yet been verified; before writing, use known-good firmware matching the board and keep a recovery method available.
+Hardware validation has been completed on an H3863 board using CH340 under Linux: ROM handshake, loaderBoot RAM upload, erase/write of the application partition `[0x230000, 0x470000)`, the image-completion ACK, and reset all passed at 1,000,000 baud. The application booted normally after reset and existing user-partition data remained intact. The older 921600 late-baud path also has a hardware record. Whole-chip erase, full-package recovery, and Windows hardware writes remain unverified; before writing, use known-good firmware matching the board and keep a recovery method available.
 
 `ws63flash sign` preserves the upstream reverse implementation's behavior: it writes the 0x300-byte metadata header, code length, SHA-256 hash, and 16-byte zero padding, while leaving the public-key, certificate, and vendor ECC signature areas zero. It is not a complete secure-boot signer with the vendor private key. Production secure-boot images must be signed with the official signing chain.
 
