@@ -1,9 +1,9 @@
 #ifndef WS63_YMODEM_H
 #define WS63_YMODEM_H
 
-#include "compat.h"
-#include "crc16.h"
-#include "serial.h"
+#include "platform/compat.h"
+#include "protocol/crc16.h"
+#include "platform/serial.h"
 
 #include <ctype.h>
 #include <errno.h>

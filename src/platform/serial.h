@@ -1,7 +1,7 @@
 #ifndef WS63_SERIAL_H
 #define WS63_SERIAL_H
 
-#include "compat.h"
+#include "platform/compat.h"
 
 #ifdef _WIN32
 typedef struct ws63_port {

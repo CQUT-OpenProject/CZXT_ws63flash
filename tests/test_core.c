@@ -1,9 +1,9 @@
-#include "compat.h"
-#include "fwpkg.h"
-#include "flash_plan.h"
-#include "ws63_io.h"
-#include "ws63sign.h"
-#include "ymodem.h"
+#include "platform/compat.h"
+#include "firmware/fwpkg.h"
+#include "firmware/flash_plan.h"
+#include "protocol/ws63_io.h"
+#include "crypto/ws63sign.h"
+#include "protocol/ymodem.h"
 
 #include <stdio.h>
 #include <stdlib.h>

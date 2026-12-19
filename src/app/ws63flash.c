@@ -8,14 +8,14 @@
   (at your option) any later version.
 */
 
-#include "baud.h"
-#include "commands.h"
-#include "fwpkg.h"
-#include "flash_plan.h"
-#include "ws63_io.h"
-#include "serial.h"
-#include "ws63defs.h"
-#include "ymodem.h"
+#include "platform/baud.h"
+#include "cli/commands.h"
+#include "firmware/fwpkg.h"
+#include "firmware/flash_plan.h"
+#include "protocol/ws63_io.h"
+#include "platform/serial.h"
+#include "protocol/ws63defs.h"
+#include "protocol/ymodem.h"
 
 #include "blob/ws63_loaderboot_signed.h"
 

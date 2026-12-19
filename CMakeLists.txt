@@ -20,14 +20,14 @@ else()
 endif()
 
 add_library(ws63core STATIC
-  src/fwpkg.c
-  src/serial.c
-  src/sha256_min.c
+  src/firmware/fwpkg.c
+  src/platform/serial.c
+  src/crypto/sha256_min.c
 )
 target_include_directories(ws63core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_executable(ws63flash
-  src/ws63flash.c src/ws63sign.c src/ws63fwpkg.c src/inspect.c
+  src/app/ws63flash.c src/cli/ws63sign.c src/cli/ws63fwpkg.c src/cli/inspect.c
   src/blob/ws63_loaderboot_signed.c
 )
 target_link_libraries(ws63flash PRIVATE ws63core)

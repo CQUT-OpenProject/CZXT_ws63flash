@@ -1,8 +1,8 @@
 #ifndef WS63_FLASH_PLAN_H
 #define WS63_FLASH_PLAN_H
 
-#include "compat.h"
-#include "fwpkg.h"
+#include "platform/compat.h"
+#include "firmware/fwpkg.h"
 
 #include <errno.h>
 #include <stdint.h>

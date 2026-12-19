@@ -1,9 +1,9 @@
 #ifndef WS63_FWPKG_H
 #define WS63_FWPKG_H
 
-#include "compat.h"
-#include "crc16.h"
-#include "flash_layout.h"
+#include "platform/compat.h"
+#include "protocol/crc16.h"
+#include "firmware/flash_layout.h"
 
 #include <errno.h>
 #include <stdio.h>

@@ -1,7 +1,7 @@
 #ifndef WS63_BAUD_H
 #define WS63_BAUD_H
 
-#include "compat.h"
+#include "platform/compat.h"
 
 static const int avail_baud_tbl[] = {
 	115200, 230400, 460800, 500000, 576000, 921600,

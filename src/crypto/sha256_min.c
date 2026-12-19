@@ -1,4 +1,4 @@
-#include "sha256_min.h"
+#include "crypto/sha256_min.h"
 
 #include <string.h>
 

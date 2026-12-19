@@ -8,7 +8,7 @@
   (at your option) any later version.
 */
 
-#include "ws63sign.h"
+#include "crypto/ws63sign.h"
 
 #include <errno.h>
 #include <stdio.h>

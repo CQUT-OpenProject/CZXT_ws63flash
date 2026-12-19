@@ -1,6 +1,6 @@
-#include "fwpkg.h"
+#include "firmware/fwpkg.h"
 #include "commands.h"
-#include "sha256_min.h"
+#include "crypto/sha256_min.h"
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>

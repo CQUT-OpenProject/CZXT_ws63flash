@@ -11,8 +11,8 @@
 #ifndef WS63SIGN_H
 #define WS63SIGN_H
 
-#include "compat.h"
-#include "sha256_min.h"
+#include "platform/compat.h"
+#include "crypto/sha256_min.h"
 
 #include <stddef.h>
 #include <stdint.h>

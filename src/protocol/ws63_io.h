@@ -1,11 +1,11 @@
 #ifndef WS63_IO_H
 #define WS63_IO_H
 
-#include "compat.h"
-#include "crc16.h"
-#include "serial.h"
-#include "ws63defs.h"
-#include "ymodem.h"
+#include "platform/compat.h"
+#include "protocol/crc16.h"
+#include "platform/serial.h"
+#include "protocol/ws63defs.h"
+#include "protocol/ymodem.h"
 
 #include <errno.h>
 #include <stdint.h>

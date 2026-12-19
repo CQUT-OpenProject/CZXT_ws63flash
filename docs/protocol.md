@@ -9,7 +9,7 @@
 3. 发送 DOWNLOAD。设备完成擦除后才返回首个 ACK，主机最多等待 180 秒。
 4. 通过 YMODEM 传输镜像。遇到 NAK 或超时时有限重试。YMODEM 结束后，还要等待 bootloader 的镜像完成 ACK，最多等待 30 秒。收到确认后才可继续下一幅镜像。
 
-[命令流程](../src/ws63flash.c)、[写入计划](../src/flash_plan.h)与[帧处理](../src/ws63_io.h)分开实现。接收 SEBOOT 帧时检查魔数、长度、类型反码和 CRC16/XMODEM，并检查 ACK 的结果字段。正常 bootloader 完成 ACK 只接受 `5A A5`；`5A 00` 是 ROM 握手阶段的空明细响应，不能作为擦除、镜像完成或复位确认。
+[命令流程](../src/app/ws63flash.c)、[写入计划](../src/firmware/flash_plan.h)与[帧处理](../src/protocol/ws63_io.h)分开实现。接收 SEBOOT 帧时检查魔数、长度、类型反码和 CRC16/XMODEM，并检查 ACK 的结果字段。正常 bootloader 完成 ACK 只接受 `5A A5`；`5A 00` 是 ROM 握手阶段的空明细响应，不能作为擦除、镜像完成或复位确认。
 
 ## 擦除范围
 
@@ -20,7 +20,7 @@
 | 其他 fwpkg 镜像 | 将 `burn_size` 向上对齐至 4 KiB |
 | `write` 裸镜像 | 将文件长度向上对齐至 4 KiB |
 
-旧实现用镜像长度按 8 KiB 对齐，可能偏离包中指定的擦除范围。例如，长度为 4097 字节的镜像若指定 `burn_size = 0`，仍应跳过擦除。详见[包解析和范围检查](../src/fwpkg.h)和[写入计划](../src/flash_plan.h)。
+旧实现用镜像长度按 8 KiB 对齐，可能偏离包中指定的擦除范围。例如，长度为 4097 字节的镜像若指定 `burn_size = 0`，仍应跳过擦除。详见[包解析和范围检查](../src/firmware/fwpkg.h)和[写入计划](../src/firmware/flash_plan.h)。
 
 ## 验证范围
 

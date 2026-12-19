@@ -8,7 +8,7 @@
   (at your option) any later version.
 */
 
-#include "fwpkg.h"
+#include "firmware/fwpkg.h"
 
 #include <errno.h>
 #include <stdio.h>

@@ -1,4 +1,4 @@
-#include "fwpkg.h"
+#include "firmware/fwpkg.h"
 
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,7 +1,7 @@
 #ifndef WS63_DEFS_H
 #define WS63_DEFS_H
 
-#include "compat.h"
+#include "platform/compat.h"
 
 #include <stddef.h>
 #include <stdint.h>

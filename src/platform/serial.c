@@ -1,5 +1,5 @@
-#include "serial.h"
-#include "baud.h"
+#include "platform/serial.h"
+#include "platform/baud.h"
 
 #include <ctype.h>
 #include <limits.h>
