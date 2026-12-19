@@ -254,7 +254,13 @@ static inline int ws63_wait_frame(ws63_port_t *port, int expected_type,
 				      out, verbose);
 }
 
-static inline int ws63_validate_ack_frame(const struct ws63_rx_frame *frame)
+enum ws63_ack_kind {
+	WS63_ACK_BOOTLOADER,
+	WS63_ACK_HANDSHAKE,
+};
+
+static inline int ws63_validate_ack_frame(const struct ws63_rx_frame *frame,
+					  enum ws63_ack_kind kind)
 {
 	if (!frame || frame->payload_len != 2)
 		return -EPROTO;
@@ -262,18 +268,19 @@ static inline int ws63_validate_ack_frame(const struct ws63_rx_frame *frame)
 		return -EIO;
 	if (frame->payload[0] != WS63_ACK_SUCCESS)
 		return -EPROTO;
-	if (frame->payload[1] != WS63_ACK_SUCCESS_DETAIL &&
-	    frame->payload[1] != 0x00u)
-		return -EPROTO;
-	return 0;
+	if (frame->payload[1] == WS63_ACK_SUCCESS_DETAIL)
+		return 0;
+	/*
+	 * The ROM handshake helper represents its encryption flag as 0x00.
+	 * Keep that tolerance scoped to the handshake instead of accepting it
+	 * as a completed erase, image write, or reset acknowledgement.
+	 */
+	if (kind == WS63_ACK_HANDSHAKE && frame->payload[1] == 0x00u)
+		return 0;
+	return -EPROTO;
 }
 
-/*
- * Validate a bootloader ACK. Normal loader_ack() frames carry result followed
- * by ~result. The ROM/loader handshake ACK helper uses 0x00 as its second byte
- * (encryption flag), so 0x5A 0x00 is accepted as well. The CRC already covers
- * both payload bytes.
- */
+/* Validate a normal bootloader ACK: result followed by ~result. */
 static inline int ws63_wait_ack(ws63_port_t *port, int verbose,
 				uint32_t timeout_ms)
 {
@@ -286,7 +293,7 @@ static inline int ws63_wait_ack(ws63_port_t *port, int verbose,
 				     &frame, verbose);
 	if (ret < 0)
 		return ret;
-	return ws63_validate_ack_frame(&frame);
+	return ws63_validate_ack_frame(&frame, WS63_ACK_BOOTLOADER);
 }
 
 /*
@@ -351,7 +358,7 @@ static inline int ws63_wait_ack_repeating(ws63_port_t *port,
 		ret = ws63_wait_frame_reader(port, &reader, WS63_ACK_TYPE,
 					     wait_ms, &frame, verbose);
 		if (ret == 0)
-			return ws63_validate_ack_frame(&frame);
+			return ws63_validate_ack_frame(&frame, WS63_ACK_HANDSHAKE);
 		if (ret != -ETIMEDOUT)
 			return ret;
 	}

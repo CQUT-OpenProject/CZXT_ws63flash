@@ -1,5 +1,6 @@
 #include "compat.h"
 #include "fwpkg.h"
+#include "flash_plan.h"
 #include "ws63_io.h"
 #include "ws63sign.h"
 #include "ymodem.h"
@@ -198,6 +199,38 @@ static int test_crc_and_frame(void)
 	return 0;
 }
 
+static int test_flash_plan(void)
+{
+	struct flash_plan plan;
+	char error[256];
+
+	flash_plan_init(&plan);
+	CHECK(flash_plan_add_reserved(&plan, 0x200800u, 0x100u) == 0);
+	CHECK(flash_plan_add_reserved(&plan, 0xfffffff0u, 0x20u) == -EOVERFLOW);
+	CHECK(flash_plan_add(&plan, "payload", "payload.bin", 64, 0x200000u, 0x780u,
+			     0, 0, error, sizeof(error)) == 0);
+	CHECK(plan.item_count == 1 && plan.items[0].end == 0x200780u);
+	CHECK(flash_plan_add(&plan, "overlap", "overlap.bin", 128, 0x200000u, 1u,
+			     0, 0, error, sizeof(error)) == -EEXIST);
+	CHECK(flash_plan_add(&plan, "extra", "extra.bin", 128, 0x200800u, 1u,
+			     0, 0, error, sizeof(error)) == -EEXIST);
+	CHECK(strstr(error, "protected") != NULL);
+	CHECK(flash_plan_add(&plan, "extra", "extra.bin", 128, 0x200400u, 1u,
+			     0, 0, error, sizeof(error)) == -EEXIST);
+	CHECK(strstr(error, "another image") != NULL);
+	CHECK(flash_plan_add(&plan, "chip", NULL, 0, 0, 0, UINT32_MAX,
+			     1, error, sizeof(error)) == -EACCES);
+	CHECK(strstr(error, "first position") != NULL);
+
+	flash_plan_init(&plan);
+	CHECK(flash_plan_add(&plan, "chip", NULL, 0, 0, 0, UINT32_MAX,
+			     0, error, sizeof(error)) == -EACCES);
+	CHECK(flash_plan_add(&plan, "chip", NULL, 0, 0, 0, UINT32_MAX,
+			     1, error, sizeof(error)) == 0);
+	CHECK(plan.chip && plan.item_count == 1);
+	return 0;
+}
+
 static int test_fwpkg_rules(void)
 {
 	struct fwpkg_header h;
@@ -307,11 +340,15 @@ static int test_ack_stream(void)
 	rx_push(raw, n);
 	CHECK(ws63_wait_ack(&port, 0, 1000) == 0);
 
+	/* The empty-detail handshake ACK is scoped to the ROM handshake. */
 	rx_reset();
 	n = ws63_encode_frame(raw, sizeof(raw), 0xe1, rom, 2);
 	CHECK(n == 12);
 	rx_push(raw, n);
-	CHECK(ws63_wait_ack(&port, 0, 1000) == 0);
+	CHECK(ws63_wait_ack(&port, 0, 1000) == -EPROTO);
+	CHECK(ws63_validate_ack_frame(&(struct ws63_rx_frame){
+		.type = WS63_ACK_TYPE, .payload_len = 2, .payload = {0x5a, 0x00}},
+		WS63_ACK_HANDSHAKE) == 0);
 
 	rx_reset();
 	n = ws63_encode_frame(raw, sizeof(raw), 0xe1, fail, 2);
@@ -490,6 +527,7 @@ static int test_sha256_and_signer(void)
 int main(void)
 {
 	CHECK(test_crc_and_frame() == 0);
+	CHECK(test_flash_plan() == 0);
 	CHECK(test_fwpkg_rules() == 0);
 	CHECK(test_package_preflight() == 0);
 	CHECK(test_ack_stream() == 0);

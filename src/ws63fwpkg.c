@@ -159,37 +159,123 @@ static int path_equals(const char *a, const char *b)
 	return ws63_same_file(a, b);
 }
 
-static int open_output(const char *out_path, int is_stdout,
-		       FILE **out_stream, int *close_output)
+struct output_file {
+	FILE *stream;
+	char *temp_path;
+	int is_stdout;
+};
+
+static void output_remove_temp(struct output_file *out)
 {
+	if (out && out->temp_path) {
+		remove(out->temp_path);
+		free(out->temp_path);
+		out->temp_path = NULL;
+	}
+}
+
+static int open_output(const char *out_path, int is_stdout,
+		       struct output_file *out)
+{
+	char *temp = NULL;
+	size_t path_len;
+	unsigned int attempt;
+	FILE *stream = NULL;
+
+	memset(out, 0, sizeof(*out));
+	out->is_stdout = is_stdout;
 	if (is_stdout) {
-		*out_stream = stdout;
-		*close_output = 0;
+		out->stream = stdout;
 		return 0;
 	}
-	*out_stream = fopen(out_path, "wb");
-	*close_output = 1;
-	if (!*out_stream) {
-		fprintf(stderr, "ws63flash: cannot open output '%s': %s\n",
-			out_path, strerror(errno));
-		return -1;
+	if (!out_path || !*out_path)
+		return -EINVAL;
+	path_len = strlen(out_path);
+	temp = (char *)malloc(path_len + 40u);
+	if (!temp)
+		return -ENOMEM;
+	for (attempt = 0; attempt < 100u; ++attempt) {
+		snprintf(temp, path_len + 40u, "%s.tmp-%lu-%u", out_path,
+			 (unsigned long)ws63_now_ms(), attempt);
+		stream = fopen(temp, "wbx");
+		if (stream)
+			break;
+		if (errno != EEXIST)
+			break;
 	}
+	if (!stream) {
+		fprintf(stderr, "ws63flash: cannot create temporary output for '%s': %s\n",
+			out_path, strerror(errno));
+		free(temp);
+		return -EIO;
+	}
+	out->stream = stream;
+	out->temp_path = temp;
 	return 0;
 }
 
-static int finish_output(FILE *out, int close_output, const char *out_path)
+static int finish_output(struct output_file *out, const char *out_path,
+			 const struct fwpkg_header *header,
+			 const struct fwpkg_bin_info *bins, size_t count)
 {
-	if (fflush(out) != 0) {
+	FILE *stream = out->stream;
+
+	if (fflush(stream) != 0) {
 		fprintf(stderr, "ws63flash: output write failed\n");
-		if (close_output)
-			fclose(out);
-		return -1;
+		return -EIO;
 	}
-	if (close_output && fclose(out) != 0) {
-		fprintf(stderr, "ws63flash: cannot close '%s'\n", out_path);
-		return -1;
+	if (out->is_stdout)
+		return 0;
+	if (fclose(stream) != 0) {
+		out->stream = NULL;
+		fprintf(stderr, "ws63flash: cannot close temporary output for '%s'\n",
+			out_path);
+		return -EIO;
 	}
+	out->stream = NULL;
+
+	/* Re-parse the completed file before making it visible at out_path. */
+	stream = fopen(out->temp_path, "rb");
+	if (!stream)
+		return -EIO;
+	{
+		struct fwpkg_header *parsed = fwpkg_read_header(stream);
+		struct fwpkg_bin_info *parsed_bins = parsed ?
+			fwpkg_read_bin_infos(stream, parsed) : NULL;
+		int valid = parsed && parsed_bins &&
+			    parsed->len == header->len && parsed->cnt == count &&
+			    parsed->mgc == header->mgc &&
+			    memcmp(parsed_bins, bins, count * sizeof(*bins)) == 0;
+		free(parsed_bins);
+		free(parsed);
+		fclose(stream);
+		if (!valid)
+			return -EIO;
+	}
+#ifdef _WIN32
+	if (!MoveFileExA(out->temp_path, out_path, MOVEFILE_REPLACE_EXISTING)) {
+		fprintf(stderr, "ws63flash: cannot publish '%s': Windows error %lu\n",
+			out_path, (unsigned long)GetLastError());
+		return -EIO;
+	}
+#else
+	if (rename(out->temp_path, out_path) != 0) {
+		fprintf(stderr, "ws63flash: cannot publish '%s': %s\n", out_path,
+			strerror(errno));
+		return -EIO;
+	}
+#endif
+	free(out->temp_path);
+	out->temp_path = NULL;
 	return 0;
+}
+
+static void close_output(struct output_file *out)
+{
+	if (out->stream && !out->is_stdout)
+		fclose(out->stream);
+	out->stream = NULL;
+	output_remove_temp(out);
 }
 
 static int verb_build(char **args, int arg_count, const char *out_path,
@@ -198,11 +284,10 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 	struct fwpkg_bin_info *bins = NULL;
 	struct add_file *prepared = NULL;
 	struct fwpkg_header header;
-	FILE *out = NULL;
+	struct output_file out = {0};
 	uint64_t cursor;
 	uint64_t size64 = 0;
 	size_t i;
-	int close_output = 0;
 	int result = -1;
 
 	if (arg_count < 1) {
@@ -289,10 +374,11 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 			}
 		}
 	}
-	if (open_output(out_path, out_is_stdout, &out, &close_output) != 0)
+	memset(&out, 0, sizeof(out));
+	if (open_output(out_path, out_is_stdout, &out) != 0)
 		goto cleanup;
 
-	if (write_table(out, header, bins, (size_t)arg_count) != 0) {
+	if (write_table(out.stream, header, bins, (size_t)arg_count) != 0) {
 		fprintf(stderr, "ws63flash: failed to write fwpkg table\n");
 		goto cleanup;
 	}
@@ -304,7 +390,7 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 				prepared[i].path, strerror(errno));
 			goto cleanup;
 		}
-		ret = ws63_copy_exact(in, out, 0, prepared[i].length);
+		ret = ws63_copy_exact(in, out.stream, 0, prepared[i].length);
 		fclose(in);
 		if (ret != 0) {
 			fprintf(stderr,
@@ -313,16 +399,12 @@ static int verb_build(char **args, int arg_count, const char *out_path,
 			goto cleanup;
 		}
 	}
-	if (finish_output(out, close_output, out_path) != 0) {
-		out = NULL;
+	if (finish_output(&out, out_path, &header, bins, (size_t)arg_count) != 0)
 		goto cleanup;
-	}
-	out = NULL;
 	result = 0;
 
 cleanup:
-	if (out && close_output)
-		fclose(out);
+	close_output(&out);
 	free(prepared);
 	free(bins);
 	return result;
@@ -336,7 +418,7 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 	struct add_file *adds = NULL;
 	struct fwpkg_header header;
 	FILE *input = NULL;
-	FILE *out = NULL;
+	struct output_file out = {0};
 	uint64_t old_size64;
 	uint64_t old_payload_start;
 	uint64_t shift64;
@@ -344,7 +426,6 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 	size_t add_count;
 	size_t new_count;
 	size_t i;
-	int close_output = 0;
 	int result = -1;
 
 	if (arg_count < 2) {
@@ -452,14 +533,15 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 			}
 		}
 	}
-	if (open_output(out_path, out_is_stdout, &out, &close_output) != 0)
+	memset(&out, 0, sizeof(out));
+	if (open_output(out_path, out_is_stdout, &out) != 0)
 		goto cleanup;
 
-	if (write_table(out, header, new_bins, new_count) != 0) {
+	if (write_table(out.stream, header, new_bins, new_count) != 0) {
 		fprintf(stderr, "ws63flash: failed to write new fwpkg table\n");
 		goto cleanup;
 	}
-	if (ws63_copy_exact(input, out, old_payload_start,
+	if (ws63_copy_exact(input, out.stream, old_payload_start,
 			    old_size64 - old_payload_start) != 0) {
 		fprintf(stderr, "ws63flash: failed to copy original payload area\n");
 		goto cleanup;
@@ -472,7 +554,7 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 				adds[i].path, strerror(errno));
 			goto cleanup;
 		}
-		ret = ws63_copy_exact(in, out, 0, adds[i].length);
+		ret = ws63_copy_exact(in, out.stream, 0, adds[i].length);
 		fclose(in);
 		if (ret != 0) {
 			fprintf(stderr,
@@ -481,16 +563,12 @@ static int verb_inject(char **args, int arg_count, const char *out_path,
 			goto cleanup;
 		}
 	}
-	if (finish_output(out, close_output, out_path) != 0) {
-		out = NULL;
+	if (finish_output(&out, out_path, &header, new_bins, new_count) != 0)
 		goto cleanup;
-	}
-	out = NULL;
 	result = 0;
 
 cleanup:
-	if (out && close_output)
-		fclose(out);
+	close_output(&out);
 	if (input)
 		fclose(input);
 	free(adds);

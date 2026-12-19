@@ -11,6 +11,7 @@
 #include "baud.h"
 #include "commands.h"
 #include "fwpkg.h"
+#include "flash_plan.h"
 #include "ws63_io.h"
 #include "serial.h"
 #include "ws63defs.h"
@@ -29,17 +30,11 @@
 #define RESET_ACK_TIMEOUT_MS 5000u
 #define MAX_FLASH_ARGS (MAX_PARTITION_CNT + 3)
 
-struct range {
-	uint32_t start, length, erase;
-	uint64_t end;
-	char name[256];
-};
 struct cli_args {
-	int dry, json, allow, chip, retries, timeout, count, reserved_count, written;
+	int dry, json, allow, retries, timeout, written;
 	uint64_t bytes;
-	uint32_t capacity;
 	const char *loader;
-	struct range images[MAX_PARTITION_CNT], reserved[MAX_PARTITION_CNT];
+	struct flash_plan plan;
 	char verb;
 	int verbose;
 	int baud;
@@ -108,7 +103,7 @@ static int help(const char *name)
 		int writes =
 		    !strcmp(name, "flash") || !strcmp(name, "write") || !strcmp(name, "erase");
 		if (writes || !strcmp(name, "probe"))
-			puts("Serial: -b/--baud RATE (115200), --late-baud, -v/--verbose, --json\n"
+			puts("Serial: -b/--baud RATE (1000000), --late-baud, -v/--verbose, --json\n"
 			     "ROM handshake: --timeout SEC (1..3600, default 15), --retries N "
 			     "(0..10, default 0)");
 		if (writes)
@@ -157,16 +152,13 @@ static int protect(struct cli_args *a, const char *s)
 	const char *sep = strchr(s, ':');
 	char buf[16];
 	uint32_t start, size;
-	if (!sep || sep - s >= 15 || a->reserved_count >= MAX_PARTITION_CNT)
+	if (!sep || sep - s >= 15)
 		return -1;
 	memcpy(buf, s, sep - s);
 	buf[sep - s] = 0;
 	if (parse_u32_hex(buf, &start) || parse_u32_hex(sep + 1, &size) || !size ||
-	    (uint64_t)start + size > 0x100000000ULL)
+	    flash_plan_add_reserved(&a->plan, start, size) != 0)
 		return -1;
-	struct range *r = &a->reserved[a->reserved_count++];
-	r->start = start;
-	r->end = (uint64_t)start + size;
 	return 0;
 }
 
@@ -194,57 +186,33 @@ static int layout(struct cli_args *a, const char *path)
 			line[--len] = 0;
 		if (!*line || *line == '#')
 			continue;
-		if (!strncmp(line, "size=", 5) && !a->capacity) {
-			if (parse_u32_hex(line + 5, &a->capacity) || !a->capacity)
+		if (!strncmp(line, "size=", 5) && !a->plan.capacity) {
+			if (parse_u32_hex(line + 5, &a->plan.capacity) || !a->plan.capacity)
 				goto done;
 		} else if (strncmp(line, "protect=", 8) || protect(a, line + 8))
 			goto done;
 	}
-	if (!ferror(f) && a->capacity)
+	if (!ferror(f) && a->plan.capacity)
 		rc = 0;
 done:
 	fclose(f);
 	return rc;
 }
 
-static int plan_image(struct cli_args *a, const char *name, uint32_t addr, uint32_t len,
+static int plan_image(struct cli_args *a, const char *name, const char *path,
+		      uint32_t file_offset, uint32_t addr, uint32_t len,
 		      uint32_t erase)
 {
-	uint64_t end = (uint64_t)addr + len;
-	if (erase == UINT32_MAX) {
-		if (!a->allow || a->reserved_count || a->count) {
-			fprintf(stderr, "Chip erase requires --allow-chip-erase, no protected "
-					"regions and first position\n");
-			return 1;
-		}
-		a->chip = 1;
-	} else if (erase) {
-		if (addr % WS63_FLASH_ERASE_ALIGN) {
-			fprintf(stderr, "Unaligned erase address: %s\n", name);
-			return 1;
-		}
-		if (erase > len)
-			end = (uint64_t)addr + erase;
-	}
-	if (end > 0x100000000ULL || (a->capacity && end > a->capacity)) {
-		fprintf(stderr, "Outside flash capacity: %s\n", name);
+	char error[256];
+	int rc = flash_plan_add(&a->plan, name, path, file_offset, addr, len,
+				erase, a->allow, error, sizeof(error));
+	if (rc != 0) {
+		if (error[0])
+			fprintf(stderr, "%s\n", error);
+		else
+			fprintf(stderr, "Cannot add image to flash plan: %s\n", strerror(-rc));
 		return 1;
 	}
-	for (int i = 0; i < a->reserved_count + a->count; i++) {
-		const struct range *r =
-		    i < a->reserved_count ? &a->reserved[i] : &a->images[i - a->reserved_count];
-		if (addr < r->end && end > r->start) {
-			fprintf(stderr, "%s intersects %s range\n", name,
-				i < a->reserved_count ? "protected" : "another image");
-			return 1;
-		}
-	}
-	struct range *r = &a->images[a->count++];
-	r->start = addr;
-	r->end = end;
-	r->length = len;
-	r->erase = erase;
-	snprintf(r->name, sizeof r->name, "%s", name);
 	fprintf(stderr, "%s address=0x%08x write=%u erase=0x%x%s\n", name, addr, len, erase,
 		erase == UINT32_MAX ? " CHIP" : "");
 	return 0;
@@ -266,8 +234,9 @@ static int parse_cli(int argc, char **argv, struct cli_args *args)
 {
 	int i;
 	memset(args, 0, sizeof(*args));
+	flash_plan_init(&args->plan);
 	args->verb = argv[0][0];
-	args->baud = 115200;
+	args->baud = WS63_DEFAULT_BAUD;
 	args->timeout = RESET_SCAN_TIMEOUT_MS;
 
 	for (i = 1; i < argc; ++i) {
@@ -580,7 +549,7 @@ static int verb_flash(ws63_port_t *port, struct cli_args *args)
 	FILE *fw = NULL;
 	struct fwpkg_header *header = NULL;
 	struct fwpkg_bin_info *bins = NULL;
-	int loader_index = -1, next = 0;
+	int loader_index = -1;
 	int ret = -1;
 	int i;
 
@@ -597,6 +566,13 @@ static int verb_flash(ws63_port_t *port, struct cli_args *args)
 	if (!bins)
 		goto cleanup;
 
+	for (i = 0; i < header->cnt; ++i) {
+		if (bins[i].type_2 != 0 && bins[i].type_2 != 1) {
+			fprintf(stderr, "ws63flash: unsupported fwpkg image type %u for '%s'\n",
+				(unsigned)bins[i].type_2, bins[i].name);
+			goto cleanup;
+		}
+	}
 	for (i = 0; i < header->cnt; ++i) {
 		if (bins[i].type_2 == 0) {
 			if (loader_index >= 0) {
@@ -647,7 +623,8 @@ static int verb_flash(ws63_port_t *port, struct cli_args *args)
 		uint32_t erase;
 		if (b->type_2 == 1 && name_selected(args, b->name)) {
 			if (fwpkg_erase_size_for_bin(b, &erase) ||
-			    plan_image(args, b->name, b->burn_addr, b->length, erase))
+			    plan_image(args, b->name, args->pos[1], b->offset, b->burn_addr,
+				       b->length, erase))
 				goto cleanup;
 		}
 	}
@@ -662,20 +639,16 @@ static int verb_flash(ws63_port_t *port, struct cli_args *args)
 		goto cleanup;
 	}
 
-	for (i = 0; i < header->cnt; ++i) {
-		struct fwpkg_bin_info *bin = &bins[i];
-		uint32_t erase_size = 0;
-		if (bin->type_2 != 1 || !name_selected(args, bin->name))
-			continue;
-		erase_size = args->images[next++].erase;
-		ret = download_image(port, fw, bin->offset, bin->name, bin->length, bin->burn_addr,
-				     erase_size, args);
+	for (i = 0; i < args->plan.item_count; ++i) {
+		const struct flash_plan_item *item = &args->plan.items[i];
+		ret = download_image(port, fw, item->file_offset, item->name, item->length,
+				     item->address, item->erase_size, args);
 		if (ret >= 0) {
 			args->written++;
-			args->bytes += bin->length;
+			args->bytes += item->length;
 		}
 		if (ret < 0) {
-			fprintf(stderr, "ws63flash: image '%s' failed: %s\n", bin->name,
+			fprintf(stderr, "ws63flash: image '%s' failed: %s\n", item->name,
 				strerror(-ret));
 			ret = 1;
 			goto cleanup;
@@ -777,7 +750,8 @@ static int verb_write(ws63_port_t *port, struct cli_args *args)
 	for (i = 1; i < count; i++) {
 		uint32_t erase;
 		if (fwpkg_erase_size_for_length(images[i].length, &erase) ||
-		    plan_image(args, images[i].name, images[i].addr, images[i].length, erase))
+		    plan_image(args, images[i].name, images[i].path, 0, images[i].addr,
+			       images[i].length, erase))
 			return 1;
 	}
 	if (open_device(port, args))
@@ -797,25 +771,23 @@ static int verb_write(ws63_port_t *port, struct cli_args *args)
 		return 1;
 	}
 
-	for (i = 1; i < count; ++i) {
-		uint32_t erase_size = 0;
-		FILE *in;
-		erase_size = args->images[i - 1].erase;
-		in = fopen(images[i].path, "rb");
+	for (i = 0; i < args->plan.item_count; ++i) {
+		const struct flash_plan_item *item = &args->plan.items[i];
+		FILE *in = fopen(item->path, "rb");
 		if (!in) {
-			fprintf(stderr, "ws63flash: cannot open '%s': %s\n", images[i].path,
+			fprintf(stderr, "ws63flash: cannot open '%s': %s\n", item->path,
 				strerror(errno));
 			return 1;
 		}
-		ret = download_image(port, in, 0, images[i].name, images[i].length, images[i].addr,
-				     erase_size, args);
+		ret = download_image(port, in, 0, item->name, item->length, item->address,
+				     item->erase_size, args);
 		fclose(in);
 		if (ret >= 0) {
 			args->written++;
-			args->bytes += images[i].length;
+			args->bytes += item->length;
 		}
 		if (ret < 0) {
-			fprintf(stderr, "ws63flash: image '%s' failed: %s\n", images[i].name,
+			fprintf(stderr, "ws63flash: image '%s' failed: %s\n", item->name,
 				strerror(-ret));
 			return 1;
 		}
@@ -835,7 +807,7 @@ static int verb_erase(ws63_port_t *port, struct cli_args *args)
 	struct cmddef cmd = WS63E_FLASHINFO[CMD_DOWNLOADI];
 	int ret;
 
-	if (plan_image(args, "chip", 0, 0, UINT32_MAX) || open_device(port, args))
+	if (plan_image(args, "chip", NULL, 0, 0, 0, UINT32_MAX) || open_device(port, args))
 		return 1;
 	if (args->dry)
 		return 0;
@@ -910,15 +882,15 @@ static void result(const struct cli_args *a, int rc, uint64_t start)
 	       "d,\"bytes_written\":%llu,\"duration_ms\":%llu,\"chip_erase_planned\":%s,\"plan\":[",
 	       rc ? "false" : "true", a->dry ? "true" : "false", a->baud, a->written,
 	       (unsigned long long)a->bytes, (unsigned long long)(ws63_now_ms() - start),
-	       a->chip ? "true" : "false");
-	for (int i = 0; i < a->count; i++) {
-		const struct range *r = &a->images[i];
+	       a->plan.chip ? "true" : "false");
+	for (int i = 0; i < a->plan.item_count; i++) {
+		const struct flash_plan_item *item = &a->plan.items[i];
 		if (i)
 			putchar(',');
 		printf("{\"name\":");
-		json_string(r->name);
-		printf(",\"address\":%u,\"length\":%u,\"erase_size\":%u}", r->start, r->length,
-		       r->erase);
+		json_string(item->name);
+		printf(",\"address\":%u,\"length\":%u,\"erase_size\":%u}", item->address,
+		       item->length, item->erase_size);
 	}
 	puts("]}");
 }

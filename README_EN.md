@@ -72,7 +72,8 @@ Supply one size and any number of protect lines. Repeat --protect START:LENGTH f
 - Package erase sizes use each image's `burn_size`, rounded up to 4 KiB for ordinary flash images. `0` means no erase; `0xFFFFFFFF` means whole-chip erase. The incorrect 8 KiB length rounding was removed.
 - Before transferring loaderBoot, the tool checks write and aligned erase ranges for all ordinary flash images. Package parsing rejects undocumented erase values from `0xF0FFFFFF` through `0xFFFFFFFE`.
 - Raw `write` images have no `burn_size`, so their erase length is aligned up to 4 KiB.
-- Every SEBOOT frame validates magic, length, type/complement, and CRC16/XMODEM; ACK results and timeouts are checked.
+- Every SEBOOT frame validates magic, length, type/complement, and CRC16/XMODEM; normal bootloader completion ACKs require `5A A5`, while the ROM handshake `5A 00` is not accepted for erase, write, or reset completion.
+- Flashing executes a validated write plan; unknown package image types block flashing, and `flash` and `write` do not re-filter images while executing.
 - On H3863 boards with only a RST button, handshake frames are streamed every 10 ms to catch the short ROM boot window.
 - Each `DOWNLOAD` waits for the post-erase ACK and then for the bootloader's image-complete ACK after YMODEM closes.
 - YMODEM retries on NAK/timeout, reports short reads and write failures, and cannot spin forever.
